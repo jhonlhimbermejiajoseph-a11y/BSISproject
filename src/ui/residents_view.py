@@ -5,8 +5,9 @@ from tkinter import messagebox
 from src.dsa.hash_table import HashTable
 from src.dsa.merge_sort import merge_sort
 from src.ui import theme as T
+from src.ui.id_card_dialog import IdCardDialog
 from src.ui.inventory_view import stat_tile
-from src.utils import auth, database as db, id_card, receipt, subsidy
+from src.utils import auth, database as db, receipt, subsidy
 from src.utils.scanner import bind_scanner
 
 
@@ -76,8 +77,9 @@ class ResidentsView(tk.Frame):
         # table
         bar = tk.Frame(self, bg=T.BG)
         bar.pack(fill="x", padx=28, pady=(12, 6))
-        T.button(bar, "Create ID card", self.make_card).pack(side="left")
-        if auth.is_admin():
+        if auth.is_admin():                                  # only the Admin makes ID cards
+            T.button(bar, "Create ID card", self.make_card).pack(side="left")
+            T.button(bar, "Change category", self.change_category, "ghost").pack(side="left", padx=8)
             T.button(bar, "Delete selected", self.delete_selected, "danger").pack(side="right")
         frame, self.tree = T.table(self, [
             ("scanned_id", "Resident ID", 110), ("full_name", "Full name", 210),
@@ -140,22 +142,29 @@ class ResidentsView(tk.Frame):
         RegisteredDialog(self, self.by_id.get(code))
 
     def make_card(self, resident=None):
-        """Create a printable ID card with a QR code for the selected resident."""
+        """Create a printable ID card with a QR code for the selected resident (Admin only)."""
+        if not auth.is_admin():
+            messagebox.showinfo("Admin only", "Only the Admin can create ID cards.")
+            return
         if resident is None:
             sel = self.tree.selection()
             if not sel:
                 messagebox.showinfo("Select a resident", "Click a resident in the table first.")
                 return
             resident = self.by_id.get(sel[0])
-        try:
-            path = id_card.make_id_card(resident, T.BARANGAY_NAME, T.logo_path())
-        except ImportError:
-            messagebox.showinfo("Install ID card support",
-                                "Open the PyCharm terminal and run:\n    uv add opencv-python pillow\n\n"
-                                "Then restart the app.")
+        IdCardDialog(self, resident)
+
+    def change_category(self):
+        """Admin: fix a resident's category (Regular, Senior Citizen, PWD, Low-income) so the discount is right."""
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Select a resident", "Click a resident in the table first.")
             return
-        if messagebox.askyesno("ID card ready", f"Saved:\n{path}\n\nOpen it now to print?"):
-            id_card.open_file(path)
+        resident = self.by_id.get(sel[0])
+        CategoryDialog(self, resident, self.after_category)
+
+    def after_category(self):
+        self.refresh()
 
     def delete_selected(self):
         sel = self.tree.selection()
@@ -200,10 +209,51 @@ class RegisteredDialog(tk.Toplevel):
         row = tk.Frame(body, bg=T.CARD)
         row.pack(fill="x", padx=30, pady=24)
         T.button(row, "Print receipt", self.print_receipt).pack(side="left")
-        T.button(row, "Create ID card", lambda: parent.make_card(resident), "ghost").pack(side="left", padx=8)
+        if auth.is_admin():
+            T.button(row, "Create ID card", lambda: parent.make_card(resident), "ghost").pack(side="left", padx=8)
         T.button(row, "Done", self.destroy, "ghost").pack(side="left")
         self.transient(parent.winfo_toplevel())
 
     def print_receipt(self):
         path = receipt.save_registration(self.resident, auth.current_user()["full_name"])
         receipt.print_receipt(path)
+
+class CategoryDialog(tk.Toplevel):
+    """Change one resident's category. The discount follows the category."""
+
+    def __init__(self, parent, resident, on_done):
+        super().__init__(parent)
+        self.resident, self.on_done = resident, on_done
+        self.title("Change category")
+        self.configure(bg=T.BG)
+        self.resizable(False, False)
+        self.transient(parent.winfo_toplevel())
+        box = tk.Frame(self, bg=T.BG)
+        box.pack(padx=26, pady=22)
+        T.label(box, "Change category", 14, True).pack(anchor="w")
+        T.label(box, f"{resident['full_name']}  \u2022  {resident['scanned_id']}", 10,
+                color=T.MUTED).pack(anchor="w", pady=(2, 12))
+        cbox, self.combo = T.labeled_combo(box, "Category", 24, subsidy.CATEGORIES)
+        cbox.pack(fill="x")
+        self.combo.set(resident["category"])
+        self.combo.bind("<<ComboboxSelected>>", lambda e: self.show_rate())
+        self.rate = T.label(box, "", 10, color=T.MUTED)
+        self.rate.pack(anchor="w", pady=(8, 0))
+        T.label(box, "Check the resident's ID before choosing Senior Citizen, PWD or Low-income.", 9,
+                color=T.MUTED, wraplength=320, justify="left").pack(anchor="w", pady=(6, 0))
+        row = tk.Frame(box, bg=T.BG)
+        row.pack(fill="x", pady=(16, 0))
+        T.button(row, "Save", self.save).pack(side="right")
+        T.button(row, "Cancel", self.destroy, "ghost").pack(side="right", padx=8)
+        self.show_rate()
+        self.grab_set()
+
+    def show_rate(self):
+        rate = subsidy.subsidy_rate(self.combo.get()) * 100
+        self.rate.config(text=f"{rate:.0f}% discount" if rate else "No discount",
+                         fg=T.GREEN if rate else T.YELLOW)
+
+    def save(self):
+        db.execute("UPDATE residents SET category = ? WHERE id = ?", (self.combo.get(), self.resident["id"]))
+        self.destroy()
+        self.on_done()

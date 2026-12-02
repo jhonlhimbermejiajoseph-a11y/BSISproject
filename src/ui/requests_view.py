@@ -37,8 +37,10 @@ class RequestsView(tk.Frame):
 
     # ---------- layout ----------
     def _build(self):
+        self.can_serve = auth.can_serve_requests()           # only Admin serves; the BHW just watches
         T.header(self, "Medicine Requests",
-                 "Orders from the Medicines screen wait here. Serve the queue in arrival order.").pack(
+                 "Orders from the Medicines screen wait here. Serve the queue in arrival order." if self.can_serve
+                 else "Orders you placed wait here, in arrival order. The Admin serves them.").pack(
             fill="x", padx=28, pady=(22, 12))
         tiles = tk.Frame(self, bg=T.BG)
         tiles.pack(fill="x", padx=28, pady=(0, 14))
@@ -59,8 +61,9 @@ class RequestsView(tk.Frame):
         top = tk.Frame(body, bg=T.BG)
         top.pack(fill="x")
         T.label(top, "Service queue (first come, first served)", 11, True).pack(side="left")
-        T.button(top, "Serve next", self.serve_next).pack(side="right")
-        T.button(top, "Cancel selected", lambda: self.cancel_selected(True), "danger").pack(side="right", padx=8)
+        if self.can_serve:
+            T.button(top, "Serve next", self.serve_next).pack(side="right")
+            T.button(top, "Cancel selected", lambda: self.cancel_selected(True), "danger").pack(side="right", padx=8)
         frame, self.queue_tree = T.table(body, [
             ("pos", "#", 40), ("id", "Req", 60), ("resident", "Customer", 200),
             ("medicine", "Medicine", 220), ("qty", "Qty", 60), ("time", "Requested", 150),
@@ -71,8 +74,9 @@ class RequestsView(tk.Frame):
         top = tk.Frame(body, bg=T.BG)
         top.pack(fill="x")
         T.label(top, "Pending / backorder (no stock at the time)", 11, True).pack(side="left")
-        T.button(top, "Re-check stock", self.recheck_pending, "ghost").pack(side="right")
-        T.button(top, "Cancel selected", lambda: self.cancel_selected(False), "danger").pack(side="right", padx=8)
+        if self.can_serve:
+            T.button(top, "Re-check stock", self.recheck_pending, "ghost").pack(side="right")
+            T.button(top, "Cancel selected", lambda: self.cancel_selected(False), "danger").pack(side="right", padx=8)
         frame, self.pending_tree = T.table(body, [
             ("id", "Req", 60), ("resident", "Customer", 200), ("medicine", "Medicine", 220),
             ("qty", "Qty", 60), ("time", "Requested", 150),

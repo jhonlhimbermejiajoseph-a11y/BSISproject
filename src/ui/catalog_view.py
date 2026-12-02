@@ -4,6 +4,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from src.dsa.bst import BST
 from src.dsa.hash_table import HashTable
+from src.dsa.stack import Stack
 from src.ui import theme as T
 from src.ui.inventory_view import load_medicine_photo
 from src.ui.scan_dialog import open_scanner
@@ -131,7 +132,7 @@ class CheckoutDialog(tk.Toplevel):
     enough free stock, otherwise the Pending list.
     """
 
-    def __init__(self, parent, lines, on_done):
+    def __init__(self, parent, lines, on_done, start_mode="regular"):
         super().__init__(parent)
         self.title("Checkout")
         self.configure(bg=T.BG)
@@ -144,7 +145,7 @@ class CheckoutDialog(tk.Toplevel):
         self.residents = HashTable()                         # Hash Table: scanned ID -> resident
         self.residents.load(db.get_residents(), "scanned_id")
         self._build()
-        self.set_mode("regular")
+        self.set_mode(start_mode)
         self.grab_set()
 
     def _build(self):
@@ -171,10 +172,13 @@ class CheckoutDialog(tk.Toplevel):
         self.mode_hint = T.label(box, "", 9, color=T.MUTED, wraplength=400, justify="left")
         self.mode_hint.pack(anchor="w", pady=(6, 0))
 
-        # only shown when "With discount" is chosen
-        self.id_box = tk.Frame(box, bg=T.BG)
-        row = tk.Frame(self.id_box, bg=T.BG)
-        row.pack(fill="x", pady=(8, 4))
+        # only shown when "With discount" is chosen: same resident box as the Check-up screen
+        self.id_box = T.card(box)
+        T.label(self.id_box, "Resident", 11, True, bg=T.CARD).pack(anchor="w", padx=16, pady=(12, 2))
+        T.label(self.id_box, "Scan the ID card, type the ID and press Enter, or choose by name.", 9,
+                color=T.MUTED, bg=T.CARD, wraplength=400, justify="left").pack(anchor="w", padx=16)
+        row = tk.Frame(self.id_box, bg=T.CARD)
+        row.pack(fill="x", padx=16, pady=(10, 6))
         self.id_entry = T.entry(row, 20)
         self.id_entry.pack(side="left", fill="x", expand=True, ipady=6)
         handle = bind_scanner(self.id_entry, self.find_resident)
@@ -182,10 +186,16 @@ class CheckoutDialog(tk.Toplevel):
         T.button(row, "Find", handle).pack(side="left", padx=(8, 0))
         T.button(row, "Camera", lambda: open_scanner(self, self.find_resident), "ghost").pack(
             side="left", padx=(6, 0))
-        self.res_label = T.label(self.id_box, ID_HINT, 10, color=T.MUTED, wraplength=400, justify="left")
-        self.res_label.pack(anchor="w")
+        T.button(row, "Clear", self.clear_resident, "ghost").pack(side="left", padx=(6, 0))
+        cbox, self.res_combo = T.labeled_combo(self.id_box, "Or choose by name", 30)
+        cbox.pack(fill="x", padx=16)
+        self.res_combo.bind("<<ComboboxSelected>>", self.on_pick)
+        self.res_label = T.label(self.id_box, ID_HINT, 10, color=T.MUTED, bg=T.CARD, wraplength=400,
+                                 justify="left")
+        self.res_label.pack(anchor="w", padx=16, pady=(8, 4))
         T.button(self.id_box, "No ID yet? Register a new resident", self.register_new, "ghost").pack(
-            anchor="w", pady=(6, 0))
+            anchor="w", padx=16, pady=(0, 12))
+        self.load_names()
 
         self.total_label = T.label(box, "", 12, True, wraplength=400, justify="left")
         self.total_label.pack(anchor="w", pady=(14, 0))
@@ -210,15 +220,26 @@ class CheckoutDialog(tk.Toplevel):
         self.msg_label.config(text="")
         if mode == "discount":
             self.mode_hint.config(text="Senior citizen, PWD or low-income resident. The ID gives the discount.")
-            self.id_box.pack(fill="x", after=self.mode_hint)
+            self.id_box.pack(fill="x", pady=(8, 0), after=self.mode_hint)
             self.id_entry.focus_set()
         else:
             self.mode_hint.config(text="Anyone can buy at the regular price. No ID needed.")
             self.id_box.pack_forget()
             self.resident = None
             self.id_entry.delete(0, "end")
+            self.res_combo.set("")
             self.res_label.config(text=ID_HINT, fg=T.MUTED)
         self.update_prices()
+
+    def clear_resident(self):
+        """Forget the chosen resident, so another one can be found."""
+        self.resident = None
+        self.id_entry.delete(0, "end")
+        self.res_combo.set("")
+        self.res_label.config(text=ID_HINT, fg=T.MUTED)
+        self.msg_label.config(text="")
+        self.update_prices()
+        self.id_entry.focus_set()
 
     def on_id_edit(self, event=None):
         """Changing the ID box forgets the resident that was found before."""
@@ -243,6 +264,19 @@ class CheckoutDialog(tk.Toplevel):
         self.msg_label.config(text="")
         self.update_prices()
 
+    def load_names(self):
+        """Fill the 'choose by name' list (the walk-in record is not a real resident)."""
+        self.by_label = {f"{r['scanned_id']} - {r['full_name']}": r for r in db.get_residents()
+                         if r["full_name"] != WALK_IN}
+        self.res_combo["values"] = list(self.by_label)
+
+    def on_pick(self, event=None):
+        resident = self.by_label.get(self.res_combo.get())
+        if resident:
+            self.id_entry.delete(0, "end")
+            self.id_entry.insert(0, resident["scanned_id"])
+            self.find_resident(resident["scanned_id"])
+
     def register_new(self):
         RegisterDialog(self, self.after_register)
 
@@ -250,6 +284,7 @@ class CheckoutDialog(tk.Toplevel):
         """A resident was just registered: reload the hash table and use that resident for the discount."""
         self.residents.clear()
         self.residents.load(db.get_residents(), "scanned_id")
+        self.load_names()
         self.id_entry.delete(0, "end")
         self.id_entry.insert(0, code)
         self.find_resident(code)
@@ -284,23 +319,32 @@ class CheckoutDialog(tk.Toplevel):
             self.msg_label.config(text="Scan or type a valid resident ID for the discount, "
                                        "or choose Regular price.")
             return
-        user = auth.current_user()
-        buyer = self.resident if self.mode == "discount" else walk_in_resident()      # regular = walk-in customer
-        category = buyer["category"] if self.mode == "discount" else "Regular"
-        lines, total, saved = [], 0.0, 0.0
-        for m, qty in self.lines:
-            status = "Queued" if free_stock(m["sku"]) >= qty else "Pending"           # checked again right now
-            req_id = db.add_request(buyer["id"], m["sku"], qty, status, user["id"] if user else None)
-            calc = subsidy.calculate(m["unit_price"], qty, category)
-            total += calc["total"]
-            saved += calc["subsidy"]
-            lines.append((req_id, m["name"], qty, m["unit_price"], calc["total"], status))
-        receipt = {"buyer": buyer["full_name"], "category": category, "lines": lines, "total": total,
-                   "saved": saved, "staff": user["full_name"] if user and "full_name" in user.keys() else ""}
         parent = self.master
+        resident = self.resident if self.mode == "discount" else None
         self.destroy()
-        self.on_done()                                       # empties the cart and refreshes the cards
-        ReceiptDialog(parent, receipt)
+        submit_order(parent, self.lines, resident, self.on_done)
+
+
+def submit_order(parent, lines_in, resident, on_done):
+    """Save every medicine of the cart as a request and show one receipt.
+
+    resident=None means a regular-price (walk-in) customer; otherwise the resident's discount applies.
+    """
+    user = auth.current_user()
+    buyer = resident if resident is not None else walk_in_resident()
+    category = buyer["category"] if resident is not None else "Regular"
+    lines, total, saved = [], 0.0, 0.0
+    for m, qty in lines_in:
+        status = "Queued" if free_stock(m["sku"]) >= qty else "Pending"           # checked again right now
+        req_id = db.add_request(buyer["id"], m["sku"], qty, status, user["id"] if user else None)
+        calc = subsidy.calculate(m["unit_price"], qty, category)
+        total += calc["total"]
+        saved += calc["subsidy"]
+        lines.append((req_id, m["name"], qty, m["unit_price"], calc["total"], status))
+    receipt = {"buyer": buyer["full_name"], "category": category, "lines": lines, "total": total,
+               "saved": saved, "staff": user["full_name"] if user and "full_name" in user.keys() else ""}
+    on_done()                                            # empties the cart and refreshes the cards
+    ReceiptDialog(parent, receipt)
 
 
 def receipt_text(r):
@@ -367,6 +411,7 @@ class CatalogView(tk.Frame):
         self.photos = {}            # keeps the pictures alive (Tk drops unreferenced images)
         self.cols = 3
         self.cart = cart_items()
+        self.history = Stack()      # LIFO: a copy of the cart before every change; Undo pops the newest
         self._build()
         self.bind_all("<MouseWheel>", self.on_wheel)
         self.refresh()
@@ -438,9 +483,9 @@ class CatalogView(tk.Frame):
         self.cart_total.pack(side="bottom", anchor="w", pady=(10, 0))
         edit = tk.Frame(cart, bg=T.BG)
         edit.pack(side="bottom", fill="x", pady=(8, 0))
-        T.button(edit, "+1", lambda: self.change_selected(1), "ghost").pack(side="left")
-        T.button(edit, "\u22121", lambda: self.change_selected(-1), "ghost").pack(side="left", padx=6)
-        T.button(edit, "Remove", self.remove_selected, "ghost").pack(side="left")
+        T.button(edit, "Remove", self.remove_selected, "ghost").pack(side="left", padx=(0, 6))
+        self.undo_btn = T.button(edit, "Undo", self.undo, "ghost")
+        self.undo_btn.pack(side="left")
 
         frame, self.cart_tree = T.table(cart, [("name", "Medicine", 124), ("qty", "Qty", 38),
                                                ("price", "Price", 70)], height=8)
@@ -468,7 +513,28 @@ class CatalogView(tk.Frame):
     def medicine(self, sku):
         return next((m for m in self.meds if m["sku"] == sku), None)
 
+    def remember(self):
+        """Save the cart as it is now, so Undo can bring it back."""
+        self.history.push(dict(self.cart))
+        self.sync_undo()
+
+    def sync_undo(self):
+        n = len(self.history)
+        self.undo_btn.config(text=f"Undo ({n})" if n else "Undo")
+
+    def undo(self):
+        before = self.history.pop()                          # Stack: newest change first
+        if before is None:
+            self.cart_msg.config(text="Nothing to undo.")
+            return
+        self.cart.clear()
+        self.cart.update(before)
+        self.cart_msg.config(text="")
+        self.sync_undo()
+        self.render_cart()
+
     def add_to_cart(self, sku):
+        self.remember()
         self.cart[sku] = self.cart.get(sku, 0) + 1
         self.cart_msg.config(text="")
         self.render_cart()
@@ -482,6 +548,7 @@ class CatalogView(tk.Frame):
         if sku is None:
             self.cart_msg.config(text="Click a medicine in the cart first.")
             return
+        self.remember()
         self.cart[sku] = self.cart.get(sku, 0) + delta
         if self.cart[sku] <= 0:
             del self.cart[sku]
@@ -492,10 +559,13 @@ class CatalogView(tk.Frame):
         if sku is None:
             self.cart_msg.config(text="Click a medicine in the cart first.")
             return
+        self.remember()
         self.cart.pop(sku, None)
         self.render_cart()
 
     def clear_cart(self):
+        if self.cart:
+            self.remember()
         self.cart.clear()
         self.cart_msg.config(text="")
         self.render_cart()
@@ -536,7 +606,9 @@ class CatalogView(tk.Frame):
 
     def after_checkout(self):
         self.cart.clear()
+        self.history.clear()                                 # a placed order cannot be undone
         try:
+            self.sync_undo()
             self.refresh()
             self.render_cart()
         except tk.TclError:
