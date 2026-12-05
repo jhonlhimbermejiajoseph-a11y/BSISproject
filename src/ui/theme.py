@@ -151,15 +151,6 @@ def header(parent, title, subtitle=""):
     return box
 
 
-def stat_card(parent, text, color=TEXT):
-    """Returns (container, value_label)."""
-    box = card(parent)
-    value = tk.Label(box, text="0", bg=CARD, fg=color, font=FONT_STAT)
-    value.pack(anchor="w", padx=16, pady=(12, 0))
-    label(box, text, 9, color=MUTED).pack(anchor="w", padx=16, pady=(0, 12))
-    return box, value
-
-
 # ---------- tables ----------
 def set_columns(tree, columns):
     """columns: list of (id, heading, width)."""

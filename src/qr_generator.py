@@ -1,10 +1,9 @@
-"""
-qr_generator.py  -  put this file inside your  src/  folder.
+"""qr_generator.py - put this file inside your src/ folder.
 
 Install once:
     pip install qrcode[pil]
 
-Usage inside pharmacy_app.py:
+Usage:
     from src.qr_generator import generate_qr, open_qr_folder
 
     path = generate_qr("MED-0001", label="Paracetamol 500mg")
@@ -13,8 +12,8 @@ Usage inside pharmacy_app.py:
 
 import os
 import re
-import sys
 import subprocess
+import sys
 
 import qrcode
 from PIL import Image, ImageDraw, ImageFont
@@ -29,9 +28,7 @@ def _safe_name(text: str) -> str:
 
 
 def generate_qr(data: str, label: str = "", folder: str = QR_FOLDER) -> str:
-    """
-    Create a QR code image for `data` (e.g. medicine ID or barcode number)
-    and save it as a PNG inside `folder`.
+    """Create a QR code image for `data` (e.g. a medicine ID) and save it as a PNG inside `folder`.
 
     data  : what the QR code contains (this is what the camera will read)
     label : optional text printed under the QR (e.g. medicine name)
@@ -70,8 +67,8 @@ def generate_qr(data: str, label: str = "", folder: str = QR_FOLDER) -> str:
 
 
 def generate_many(items, folder: str = QR_FOLDER) -> list:
-    """
-    Generate QR codes for many medicines at once.
+    """Generate QR codes for many medicines at once.
+
     items = [("MED-0001", "Paracetamol"), ("MED-0002", "Amoxicillin"), ...]
     """
     return [generate_qr(code, name, folder) for code, name in items]
@@ -86,10 +83,3 @@ def open_qr_folder(folder: str = QR_FOLDER) -> None:
         subprocess.run(["open", folder])
     else:
         subprocess.run(["xdg-open", folder])
-
-
-if __name__ == "__main__":
-    # Quick test: run  python src/qr_generator.py
-    p = generate_qr("MED-0001", "Paracetamol 500mg")
-    print("Saved:", p)
-    open_qr_folder()

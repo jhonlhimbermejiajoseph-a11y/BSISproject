@@ -1,7 +1,7 @@
 """FIFO Queue, written from scratch (linked list) for the project.
 
-Used to organize medicine requests by residents' arrival order:
-first in the line is the first to be served.
+Used to organize requests by arrival order: first in the line is the first to
+be served.
 
 Time: enqueue = O(1), dequeue = O(1), peek = O(1).
 
@@ -59,7 +59,7 @@ class RequestQueue:
         self._head = self._tail = None
         self._size = 0
 
-    # ---------- extras for the requests screen ----------
+    # ---------- extras ----------
     def remove_where(self, condition):
         """Remove the first request where condition(item) is True (e.g. a cancel).
 
@@ -90,7 +90,7 @@ class RequestQueue:
         return None
 
     def load(self, rows):
-        """Fill the queue from a list (e.g. pending requests, oldest first)."""
+        """Fill the queue from a list (oldest first)."""
         for row in rows:
             self.enqueue(row)
 
@@ -107,17 +107,3 @@ class RequestQueue:
 
     def __len__(self):
         return self._size
-
-    def __repr__(self):
-        return f"RequestQueue(size={self._size})"
-
-
-if __name__ == "__main__":
-    # quick self-test: run `python queue.py`
-    q = RequestQueue()
-    q.enqueue({"id": 1, "resident": "Juan"})
-    q.enqueue({"id": 2, "resident": "Maria"})
-    q.enqueue({"id": 3, "resident": "Pedro"})
-    print(q.dequeue())   # Juan goes first
-    print(q.peek())      # Maria is next
-    print(len(q), "waiting")

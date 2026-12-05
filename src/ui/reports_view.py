@@ -1,12 +1,12 @@
 import csv
 import tkinter as tk
-from datetime import date, timedelta
+from datetime import timedelta
 from tkinter import filedialog, messagebox
 
 from src.dsa.merge_sort import merge_sort
 from src.ui import theme as T
 from src.ui.inventory_view import stat_tile
-from src.utils import database as db
+from src.utils import clock, database as db
 
 ORANGE = "#ff9f1a"
 STATUS_TAG = {"OK": "ok", "Expiring soon": "warn", "Expired": "bad"}
@@ -141,7 +141,7 @@ class ReportsView(tk.Frame):
                        "qty": t["quantity"], "discount": t["subsidy_amount"], "paid": t["total_amount"]}
                       for t in db.get_transactions()]
 
-        today = date.today().isoformat()
+        today = clock.today_str()
         todays = [s for s in self.sales if s["date"][:10] == today]
         low = sum(1 for m in medicines if self.stock.get(m["sku"], 0) <= m["low_stock_level"])
         self.tile["sold"].config(text=money(sum(s["paid"] for s in todays)))
@@ -170,7 +170,7 @@ class ReportsView(tk.Frame):
             self.footer.config(text=f"{len(rows)} batches  •  {units} units", fg=T.MUTED)
         else:
             period = self.filter_combo.get() or "All time"
-            today = date.today()
+            today = clock.today()
             first = {"Today": today, "Last 7 days": today - timedelta(days=6)}.get(period)
             rows = [s for s in self.sales if first is None or s["date"][:10] >= first.isoformat()]
             keys = {"Date": lambda r: r["date"], "Customer": lambda r: r["customer"].lower(),
@@ -232,7 +232,7 @@ class ReportsView(tk.Frame):
         c = self.sales_canvas
         c.delete("all")
         w = max(c.winfo_width(), 220)
-        today = date.today()
+        today = clock.today()
         days = [today - timedelta(days=i) for i in range(6, -1, -1)]
         totals = {d.isoformat(): 0.0 for d in days}
         for s in self.sales:

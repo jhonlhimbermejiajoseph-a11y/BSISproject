@@ -16,7 +16,7 @@ PIC_W, PIC_H = CARD_W - 20, 96
 
 
 class CheckupView(tk.Frame):
-    """The doctor's screen: pick the resident, click medicine pictures, print a slip with a QR code."""
+    """The doctor's screen: click medicine pictures, print a slip with a QR code."""
 
     def __init__(self, parent):
         super().__init__(parent, bg=T.BG)
@@ -45,27 +45,26 @@ class CheckupView(tk.Frame):
     # ---------- layout ----------
     def _build(self):
         T.header(self, "Check-up",
-                 "Click the medicines, then save. Choose Regular price or With discount, and print the slip with its QR code.").pack(
+                 "Click the medicines, then save and print the slip with its QR code. The BHW applies the discount when the customer scans it.").pack(
             fill="x", padx=28, pady=(22, 12))
         body = tk.Frame(self, bg=T.BG)
         body.pack(fill="both", expand=True, padx=28, pady=(0, 18))
         body.columnconfigure(1, weight=1)
         body.rowconfigure(0, weight=1)
 
-        left = tk.Frame(body, bg=T.BG, width=330)
-        left.grid(row=0, column=0, sticky="ns", padx=(0, 16))
-        left.pack_propagate(False)
+        left = tk.Frame(body, bg=T.BG)                  # as tall as its content, not stretched to the bottom
+        left.grid(row=0, column=0, sticky="n", padx=(0, 16))
         right = tk.Frame(body, bg=T.BG)
         right.grid(row=0, column=1, sticky="nsew")
 
         # left: the prescription being written
         c2 = T.card(left)
-        c2.pack(fill="both", expand=True)
+        c2.pack(fill="x")
         T.label(c2, "Prescription", 11, True).pack(anchor="w", padx=16, pady=(14, 8))
         frame, self.item_tree = T.table(c2, [
             ("n", "#", 34), ("medicine", "Medicine", 140), ("qty", "Qty", 48), ("stock", "Stock", 64),
-        ], height=6)
-        frame.pack(fill="both", expand=True, padx=16)
+        ], height=8)
+        frame.pack(fill="x", padx=16)
         btns = tk.Frame(c2, bg=T.CARD)
         btns.pack(fill="x", padx=16, pady=(10, 0))
         T.button(btns, "Remove", self.remove_item, "ghost").pack(side="left")
@@ -257,11 +256,12 @@ class CheckupView(tk.Frame):
         if not self.items:
             self._say("Click at least one medicine.", T.RED)
             return
-        PrescribeDialog(self, self.items, self.stock, self.finish_save)
+        self.finish_save()
 
-    def finish_save(self, resident):
-        """The doctor chose Regular price or a resident: save the prescription and show the slip."""
-        code = db.add_prescription(resident["id"], [(i["sku"], i["qty"]) for i in self.items],
+    def finish_save(self):
+        """Save the prescription and show the slip. The price and the resident's ID are handled by the
+        BHW when the customer scans the slip, so the doctor only picks the medicines."""
+        code = db.add_prescription(walk_in_resident()["id"], [(i["sku"], i["qty"]) for i in self.items],
                                    auth.current_user()["id"])
         rx = db.get_prescription(code)
         self.items = []
@@ -294,7 +294,7 @@ class CheckupView(tk.Frame):
         T.button(top, "View slip", self.reprint, "ghost").pack(side="right")
         T.button(top, "Cancel selected", self.cancel_rx, "danger").pack(side="right", padx=8)
         frame, self.recent_tree = T.table(dlg, [
-            ("code", "Code", 90), ("resident", "Resident", 170), ("items", "Items", 50),
+            ("code", "Code", 140), ("items", "Items", 80),
             ("status", "Status", 90), ("time", "Created", 130),
         ], height=10)
         frame.pack(fill="both", expand=True, padx=18, pady=(0, 18))
@@ -307,7 +307,7 @@ class CheckupView(tk.Frame):
         self.recent = db.get_prescriptions()
         try:
             T.fill(self.recent_tree, [
-                (i, (p["code"], p["resident_name"], p["item_count"], p["status"], p["created_at"]), None)
+                (i, (p["code"], p["item_count"], p["status"], p["created_at"]), None)
                 for i, p in enumerate(self.recent)
             ])
         except tk.TclError:
@@ -372,143 +372,3 @@ class SlipDialog(tk.Toplevel):
         self.transient(parent.winfo_toplevel())
         self.wait_visibility()
         self.grab_set()
-
-
-class PrescribeDialog(tk.Toplevel):
-    """After Save: Regular price or With discount (resident ID, camera or name), then the slip is made."""
-
-    def __init__(self, parent, items, stock, on_save):
-        super().__init__(parent)
-        self.title("Save prescription")
-        self.configure(bg=T.BG)
-        self.resizable(False, False)
-        self.transient(parent.winfo_toplevel())
-        self.on_save = on_save
-        self.mode = "regular"
-        self.resident = None
-        self.residents = HashTable()                         # Hash Table: scanned ID -> resident
-        self._load()
-
-        box = tk.Frame(self, bg=T.BG)
-        box.pack(padx=24, pady=20)
-        T.label(box, "Save prescription", 14, True).pack(anchor="w")
-        T.label(box, f"{len(items)} medicine" + ("s" if len(items) != 1 else ""), 10,
-                color=T.MUTED).pack(anchor="w", pady=(2, 8))
-        frame, tree = T.table(box, [("name", "Medicine", 200), ("qty", "Qty", 50), ("stock", "Stock", 100)],
-                              height=min(max(len(items), 2), 6))
-        frame.pack(fill="x")
-        T.fill(tree, [(i, (it["name"], it["qty"],
-                           "Out of stock" if stock.get(it["sku"], 0) <= 0 else stock.get(it["sku"], 0)), None)
-                      for i, it in enumerate(items)])
-
-        T.label(box, "How will the customer pay?", 10, True).pack(anchor="w", pady=(14, 0))
-        row = tk.Frame(box, bg=T.BG)
-        row.pack(fill="x", pady=(6, 0))
-        self.mode_buttons = {}
-        for mode, text in (("regular", "Regular price"), ("discount", "With discount")):
-            btn = tk.Button(row, text=text, relief="flat", bd=0, font=T.FONT_BOLD, padx=16, pady=8,
-                            cursor="hand2", highlightthickness=0, command=lambda m=mode: self.set_mode(m))
-            btn.pack(side="left", fill="x", expand=True, padx=(0, 6) if mode == "regular" else 0)
-            self.mode_buttons[mode] = btn
-        self.hint = T.label(box, "", 9, color=T.MUTED, wraplength=400, justify="left")
-        self.hint.pack(anchor="w", pady=(6, 0))
-
-        self.id_box = T.card(box)                            # shown only for "With discount"
-        T.label(self.id_box, "Resident", 11, True, bg=T.CARD).pack(anchor="w", padx=16, pady=(12, 2))
-        T.label(self.id_box, "Scan the ID card, type the ID and press Enter, or choose by name.", 9,
-                color=T.MUTED, bg=T.CARD, wraplength=400, justify="left").pack(anchor="w", padx=16)
-        r = tk.Frame(self.id_box, bg=T.CARD)
-        r.pack(fill="x", padx=16, pady=(10, 6))
-        self.id_entry = T.entry(r, 20)
-        self.id_entry.pack(side="left", fill="x", expand=True, ipady=6)
-        handle = bind_scanner(self.id_entry, self.find)
-        self.id_entry.bind("<KeyRelease>", self.on_edit, add="+")
-        T.button(r, "Find", handle).pack(side="left", padx=(8, 0))
-        T.button(r, "Camera", lambda: open_scanner(self, self.find), "ghost").pack(side="left", padx=(6, 0))
-        T.button(r, "Clear", self.clear_resident, "ghost").pack(side="left", padx=(6, 0))
-        cbox, self.combo = T.labeled_combo(self.id_box, "Or choose by name", 30, list(self.by_label))
-        cbox.pack(fill="x", padx=16)
-        self.combo.bind("<<ComboboxSelected>>", self.on_pick)
-        self.res_label = T.label(self.id_box, ID_HINT, 10, color=T.MUTED, bg=T.CARD, wraplength=400,
-                                 justify="left")
-        self.res_label.pack(anchor="w", padx=16, pady=(8, 4))
-        T.label(self.id_box, "No ID yet? Ask the BHW to register the resident, or choose Regular price.", 9,
-                color=T.MUTED, bg=T.CARD, wraplength=400, justify="left").pack(anchor="w", padx=16, pady=(0, 12))
-
-        self.msg = T.label(box, "", 9, color=T.RED, wraplength=400, justify="left")
-        self.msg.pack(anchor="w", pady=(8, 0))
-        buttons = tk.Frame(box, bg=T.BG)
-        buttons.pack(fill="x", pady=(10, 0))
-        T.button(buttons, "Save & print slip", self.confirm).pack(side="right")
-        T.button(buttons, "Cancel", self.destroy, "ghost").pack(side="right", padx=8)
-        self.set_mode("regular")
-        self.grab_set()
-
-    def _load(self):
-        residents = [r for r in db.get_residents() if r["full_name"] != "Walk-in customer"]
-        self.residents.clear()
-        self.residents.load(residents, "scanned_id")
-        self.by_label = {f"{r['scanned_id']} - {r['full_name']}": r for r in residents}
-
-    def set_mode(self, mode):
-        self.mode = mode
-        for key, btn in self.mode_buttons.items():
-            on = key == mode
-            btn.config(bg=T.GREEN if on else T.FIELD, fg="#001a0d" if on else T.TEXT,
-                       activebackground=T.GREEN if on else T.FIELD,
-                       activeforeground="#001a0d" if on else T.TEXT)
-        self.msg.config(text="")
-        if mode == "discount":
-            self.hint.config(text="Senior citizen, PWD or low-income resident. The ID gives the discount.")
-            self.id_box.pack(fill="x", pady=(8, 0), after=self.hint)
-            self.id_entry.focus_set()
-        else:
-            self.hint.config(text="No resident ID needed. The prescription is saved for a walk-in customer.")
-            self.id_box.pack_forget()
-            self.resident = None
-            self.id_entry.delete(0, "end")
-            self.combo.set("")
-            self.res_label.config(text=ID_HINT, fg=T.MUTED)
-
-    def clear_resident(self):
-        """Forget the chosen resident, so another one can be found."""
-        self.resident = None
-        self.id_entry.delete(0, "end")
-        self.combo.set("")
-        self.res_label.config(text=ID_HINT, fg=T.MUTED)
-        self.msg.config(text="")
-        self.id_entry.focus_set()
-
-    def on_edit(self, event=None):
-        typed = self.id_entry.get().strip().upper()
-        if self.resident is not None and typed != self.resident["scanned_id"].upper():
-            self.resident = None
-            self.res_label.config(text=ID_HINT, fg=T.MUTED)
-
-    def find(self, code):
-        resident = self.residents.get(code) or self.residents.get(code.upper())     # Hash Table lookup
-        self.resident = resident
-        if resident is None:
-            self.res_label.config(text=f"No resident with ID '{code}'.", fg=T.RED)
-            return
-        rate = subsidy.subsidy_rate(resident["category"]) * 100
-        self.res_label.config(
-            text=f"{resident['full_name']}  \u2022  {resident['category']}"
-                 + (f"  \u2022  {rate:.0f}% discount" if rate else "  \u2022  no discount for this category"),
-            fg=T.GREEN if rate else T.YELLOW)
-        self.msg.config(text="")
-
-    def on_pick(self, event=None):
-        resident = self.by_label.get(self.combo.get())
-        if resident:
-            self.id_entry.delete(0, "end")
-            self.id_entry.insert(0, resident["scanned_id"])
-            self.find(resident["scanned_id"])
-
-    def confirm(self):
-        if self.mode == "discount" and self.resident is None:
-            self.msg.config(text="Scan or type a valid resident ID, or choose Regular price.")
-            return
-        resident = self.resident if self.mode == "discount" else walk_in_resident()
-        self.destroy()
-        self.on_save(resident)

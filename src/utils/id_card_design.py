@@ -1,8 +1,9 @@
 """Draws a resident ID card (with the resident's face) as a PNG. Needs Pillow; the QR needs `qrcode`."""
 import os
-from datetime import date
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from src.utils import clock
 
 W, H = 1012, 638                     # credit-card (CR80) ratio
 GREEN = (0, 170, 90)
@@ -43,12 +44,21 @@ def save_photo(resident, image):
 
 
 def _qr(text, size):
+    """A sharp black-and-white QR about `size` px wide (whole pixels per square, so a camera reads it easily)."""
     try:
         import qrcode
     except ImportError:
         return None
-    img = qrcode.make(text).convert("RGB")
-    return img.resize((size, size), Image.NEAREST)
+    border = 2                                              # white margin around the code (in squares)
+    probe = qrcode.QRCode(border=border)
+    probe.add_data(text)
+    probe.make(fit=True)
+    squares = probe.modules_count + 2 * border
+    box = max(1, size // squares)
+    qr = qrcode.QRCode(box_size=box, border=border, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    qr.add_data(text)
+    qr.make(fit=True)
+    return qr.make_image(fill_color="black", back_color="white").convert("RGB")
 
 
 def _rounded(img, radius):
@@ -107,16 +117,19 @@ def render_card(resident, barangay, logo_path=None, photo=None):
     y = 238
     for label, value in rows:
         d.text((tx, y), label, font=font(17, True), fill=MUTED)
-        d.text((tx, y + 22), value, font=_fit_text(d, value, 380, 30), fill=INK)
+        d.text((tx, y + 22), value, font=_fit_text(d, value, 340, 30), fill=INK)
         y += 78
 
     # QR
-    qr = _qr(resident["scanned_id"], 190)
+    qr = _qr(resident["scanned_id"], 260)                    # big, so the camera can read it from afar
     if qr is not None:
-        card.paste(qr, (W - 190 - 40, H - 190 - 70))
+        qx, qy = W - qr.size[0] - 36, H - 46 - qr.size[1] - 16
+        d.rounded_rectangle((qx - 8, qy - 8, qx + qr.size[0] + 8, qy + qr.size[1] + 8), 14, fill="white",
+                            outline=(210, 220, 215), width=2)
+        card.paste(qr, (qx, qy))
     # footer
     d.rectangle((0, H - 46, W, H), fill=DARK)
-    d.text((40, H - 24), f"Issued {date.today():%b %d, %Y}", font=font(18), fill=(200, 210, 215), anchor="lm")
+    d.text((40, H - 24), f"Issued {clock.today():%b %d, %Y}", font=font(18), fill=(200, 210, 215), anchor="lm")
     d.text((W - 40, H - 24), "Scan the QR at the health center", font=font(18), fill=(0, 210, 106), anchor="rm")
     return card
 

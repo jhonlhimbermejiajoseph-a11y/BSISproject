@@ -1,116 +1,153 @@
-"""Scan a resident's QR code with the computer's camera (no USB scanner needed).
-
-Needs:  uv add opencv-python pillow
-"""
-import sys
+"""Camera scanner for resident ID cards: a big preview with a guide box, and a box that follows the QR code."""
 import tkinter as tk
-from tkinter import messagebox
+
+from PIL import Image, ImageDraw, ImageTk
 
 from src.ui import theme as T
 
-INSTALL_HINT = ("Camera scanning needs two extra packages.\n\n"
-                "Open the PyCharm terminal and run:\n    uv add opencv-python pillow\n\n"
-                "Then restart the app.")
+VIEW_W, VIEW_H = 720, 540          # size of the camera picture on screen
+GUIDE = 0.62                       # the guide box is this fraction of the picture height
+TICK_MS = 30                       # screen refresh
+DETECT_EVERY = 2                   # look for the QR on every 2nd picture (keeps the preview smooth)
 
 
-def open_scanner(parent, on_code):
-    """Open the camera window. on_code(text) is called when a QR code is read."""
+def _make_detector():
+    """Use the strong detector in src/qr_detect.py if it is there, otherwise OpenCV's own reader."""
     try:
-        import cv2          # noqa: F401
-        from PIL import ImageTk   # noqa: F401
-    except ImportError:
-        messagebox.showinfo("Install camera support", INSTALL_HINT)
-        return
-    ScanDialog(parent, on_code)
+        from src.qr_detect import QRDetector
+        return QRDetector().detect
+    except Exception:
+        pass
+    import cv2
+    reader = cv2.QRCodeDetector()
+
+    def detect(frame):
+        try:
+            text, pts, _ = reader.detectAndDecode(frame)
+        except cv2.error:
+            return "", None
+        return text or "", (pts.reshape(-1, 2) if pts is not None and len(pts) else None)
+    return detect
+
+
+def _prepare_camera():
+    import cv2
+    cap = cv2.VideoCapture(0)
+    if not cap.isOpened():
+        return None
+    try:
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        cap.set(cv2.CAP_PROP_AUTOFOCUS, 1)
+    except Exception:
+        pass
+    return cap
+
+
+def draw_guide(img, found=False, corners=None):
+    """Darken everything outside a square guide box, draw bright corners, and outline the QR if it is seen."""
+    w, h = img.size
+    side = int(h * GUIDE)
+    x0, y0 = (w - side) // 2, (h - side) // 2
+    x1, y1 = x0 + side, y0 + side
+    shade = Image.new("RGBA", (w, h), (0, 0, 0, 120))
+    ImageDraw.Draw(shade).rectangle((x0, y0, x1, y1), fill=(0, 0, 0, 0))     # clear window in the middle
+    out = Image.alpha_composite(img.convert("RGBA"), shade)
+    d = ImageDraw.Draw(out)
+    colour = (0, 210, 106, 255) if found else (255, 255, 255, 255)
+    arm = side // 6
+    for (cx, cy, sx, sy) in ((x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)):
+        d.line((cx, cy, cx + sx * arm, cy), fill=colour, width=6)
+        d.line((cx, cy, cx, cy + sy * arm), fill=colour, width=6)
+    if corners is not None:
+        pts = [(float(x), float(y)) for x, y in corners]
+        d.line(pts + [pts[0]], fill=(0, 210, 106, 255), width=4)
+    return out.convert("RGB")
 
 
 class ScanDialog(tk.Toplevel):
     def __init__(self, parent, on_code):
         super().__init__(parent)
-        import cv2
-        from PIL import Image, ImageTk
-        self.cv2, self.Image, self.ImageTk = cv2, Image, ImageTk
         self.on_code = on_code
         self.title("Scan resident ID")
         self.configure(bg=T.BG)
         self.resizable(False, False)
+        self.transient(parent.winfo_toplevel())
+        self.cap = None
+        self.running = False
+        self.count = 0
+        self.last = ("", None)
+        self.tkimg = None
         self.protocol("WM_DELETE_WINDOW", self.close)
 
-        body = T.card(self)
-        body.pack(padx=18, pady=18)
-        T.label(body, "Scan resident ID", 14, True).pack(anchor="w", padx=18, pady=(16, 2))
-        T.label(body, "Hold the QR code of the ID card in front of the camera.", 9,
-                color=T.MUTED).pack(anchor="w", padx=18)
-        self.video = tk.Label(body, bg="black")
-        self.video.pack(padx=18, pady=12)
-        self.status = T.label(body, "Starting camera...", 9, color=T.MUTED)
+        box = T.card(self)
+        box.pack(padx=20, pady=20)
+        T.label(box, "Scan resident ID", 16, True, bg=T.CARD).pack(anchor="w", padx=22, pady=(18, 2))
+        T.label(box, "Put the QR code of the ID card inside the corners.", 10, color=T.MUTED,
+                bg=T.CARD).pack(anchor="w", padx=22)
+        self.view = tk.Label(box, bg="#05090b", width=VIEW_W, height=VIEW_H, text="Starting camera...",
+                             fg=T.MUTED, font=T.FONT, compound="center")
+        self.view.config(width=VIEW_W // 8, height=VIEW_H // 16)
+        self.view.pack(padx=22, pady=14)
+        self.status = T.label(box, "Looking for a QR code...", 10, color=T.MUTED, bg=T.CARD)
         self.status.pack()
-        T.button(body, "Cancel", self.close, "ghost").pack(pady=(8, 16))
+        T.button(box, "Cancel", self.close, "ghost").pack(pady=(10, 18))
 
-        self.cap = self._open_camera(cv2)
-        self.detector = cv2.QRCodeDetector()
-        self.photo = None
-        self.running = True
-        self.after_id = None
-        if self.cap is None:
-            self.close()
-            messagebox.showerror(
-                "No camera found",
-                "Could not open a camera.\n\n"
-                "- Make sure a webcam is connected (most desktop PCs have none).\n"
-                "- Close other programs using the camera (Zoom, Teams, browser).\n"
-                "- Windows: Settings > Privacy & security > Camera > allow desktop apps.\n\n"
-                "You can still type the Resident ID and press Enter.")
-            return
-        self.tick()
-
-    @staticmethod
-    def _open_camera(cv2):
-        """Try several camera numbers and backends. Returns an open camera, or None."""
         try:
-            cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_SILENT)   # hide OpenCV warnings
-        except Exception:
-            pass
-        backends = ([cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY] if sys.platform.startswith("win")
-                    else [cv2.CAP_ANY])
-        for index in (0, 1, 2):
-            for backend in backends:
-                cap = cv2.VideoCapture(index, backend)
-                if cap.isOpened():
-                    ok, _ = cap.read()
-                    if ok:
-                        return cap
-                cap.release()
-        return None
+            self.detect = _make_detector()
+            self.cap = _prepare_camera()
+        except ImportError:
+            self.cap = None
+        if self.cap is None:
+            self.view.config(text="No camera found.\nType the ID instead.", image="")
+            self.status.config(text="")
+        else:
+            self.running = True
+            self.grab_set()
+            self.tick()
 
     def tick(self):
         if not self.running:
             return
+        import cv2
         ok, frame = self.cap.read()
         if ok:
-            text, _, _ = self.detector.detectAndDecode(frame)
+            self.count += 1
+            if self.count % DETECT_EVERY == 0:
+                self.last = self.detect(frame)
+            text, pts = self.last
+            h, w = frame.shape[:2]
+            img = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            scale = min(VIEW_W / w, VIEW_H / h)
+            img = img.resize((int(w * scale), int(h * scale)), Image.BILINEAR)
+            corners = None if pts is None else [(x * scale, y * scale) for x, y in pts]
+            img = draw_guide(img, found=bool(text) or corners is not None, corners=corners)
+            self.tkimg = ImageTk.PhotoImage(img)
+            self.view.config(image=self.tkimg, text="", width=img.size[0], height=img.size[1])
             if text:
-                code = text.strip()
-                self.close()
-                self.on_code(code)
+                self.status.config(text="Code found!", fg=T.GREEN)
+                self.running = False
+                self.after(250, lambda code=text.strip(): self.done(code))
                 return
-            rgb = self.cv2.cvtColor(frame, self.cv2.COLOR_BGR2RGB)
-            image = self.Image.fromarray(rgb)
-            image.thumbnail((520, 390))
-            self.photo = self.ImageTk.PhotoImage(image)
-            self.video.config(image=self.photo)
-            self.status.config(text="Looking for a QR code...")
-        self.after_id = self.after(30, self.tick)
+            self.status.config(text="QR seen. Hold still..." if pts is not None
+                               else "Looking for a QR code...", fg=T.MUTED)
+        self.after(TICK_MS, self.tick)
+
+    def done(self, code):
+        self.close()
+        self.on_code(code)
 
     def close(self):
         self.running = False
-        try:
-            if self.after_id:
-                self.after_cancel(self.after_id)
+        if self.cap is not None:
             self.cap.release()
-        except Exception:
-            pass
+            self.cap = None
         try:
             self.destroy()
         except tk.TclError:
             pass
+
+
+def open_scanner(parent, on_code):
+    """Open the camera scanner. on_code(text) is called once with the text of the QR code."""
+    ScanDialog(parent, on_code)

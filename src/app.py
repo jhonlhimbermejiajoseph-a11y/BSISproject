@@ -1,4 +1,3 @@
-import math
 import tkinter as tk
 from tkinter import messagebox
 
@@ -10,13 +9,17 @@ from src.ui.dispense_view import DispenseView
 from src.ui.inventory_view import InventoryView
 from src.ui.login_view import LoginView
 from src.ui.reports_view import ReportsView
-from src.ui.requests_view import RequestsView
 from src.ui.residents_view import ResidentsView
 from src.ui.users_view import UsersView
 from src.utils import auth, clock, database as db, receipt
 
+try:                                    # lets pictures be dragged into windows (uv add tkinterdnd2)
+    from tkinterdnd2 import TkinterDnD
+    TkBase = TkinterDnD.Tk
+except ImportError:
+    TkBase = tk.Tk
+
 SCREENS = {
-    "Requests": RequestsView,
     "Residents": ResidentsView,
     "Check-up": CheckupView,
     "Prescriptions": DispenseView,
@@ -75,7 +78,7 @@ def avatar(parent, letter, color, size=34, bg=T.SIDEBAR):
     return c
 
 
-class App(tk.Tk):
+class App(TkBase):
     def __init__(self):
         super().__init__()
         self.title(f"{T.BARANGAY_NAME} Medicine System")

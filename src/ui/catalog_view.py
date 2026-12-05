@@ -1,4 +1,3 @@
-from datetime import datetime
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -8,7 +7,8 @@ from src.dsa.stack import Stack
 from src.ui import theme as T
 from src.ui.inventory_view import load_medicine_photo
 from src.ui.scan_dialog import open_scanner
-from src.utils import auth, database as db, subsidy
+from src.utils import auth, clock, database as db, subsidy
+from src.utils.fefo import allocate_fefo
 from src.utils.scanner import bind_scanner
 
 CARD_W, CARD_H = 214, 352
@@ -45,14 +45,9 @@ def can_order():
     return bool(user) and user["role"] in ("BHW", "Admin")
 
 
-def reserved_stock(sku):
-    """Stock already promised to orders that are waiting in the service queue."""
-    return sum(r["quantity"] for r in db.get_requests("Queued") if r["sku"] == sku)
-
-
 def free_stock(sku):
-    """What a new order can still count on: stock on the shelf minus what the queue already holds."""
-    return max(0, db.available_stock(sku) - reserved_stock(sku))
+    """What can be sold right now: the good (not expired) stock on the shelf."""
+    return max(0, db.available_stock(sku))
 
 
 def walk_in_resident():
@@ -78,7 +73,8 @@ def cart_items():
 ID_HINT = "Scan the resident ID card, or type the ID and press Enter."
 
 
-CATEGORIES = getattr(subsidy, "CATEGORIES", ["Regular", "Senior Citizen", "PWD", "Low-income"])
+# Only residents who get a discount are registered. A regular customer needs no ID (Regular price).
+DISCOUNT_CATEGORIES = [c for c in subsidy.CATEGORIES if subsidy.subsidy_rate(c) > 0]
 
 
 class RegisterDialog(tk.Toplevel):
@@ -97,13 +93,12 @@ class RegisterDialog(tk.Toplevel):
         row, self.name_e = T.labeled_entry(box, "Full name", 34)
         row.pack(fill="x")
         T.label(box, "Category", 9, color=T.MUTED).pack(anchor="w", pady=(10, 0))
-        self.cat = T.combo(box, 32, CATEGORIES)
+        self.cat = T.combo(box, 32, DISCOUNT_CATEGORIES)
         self.cat.pack(fill="x", ipady=3, pady=(2, 0))
-        self.cat.current(0)
         row, self.addr_e = T.labeled_entry(box, "Address", 34)
         row.pack(fill="x", pady=(10, 0))
-        self.msg = T.label(box, "The discount applies to Senior Citizen, PWD and Low-income. "
-                                "Check the ID before choosing one.", 9, color=T.MUTED, wraplength=330,
+        self.msg = T.label(box, "Register only residents who get a discount. Check the ID before choosing "
+                                "the category. Regular customers need no ID.", 9, color=T.MUTED, wraplength=330,
                            justify="left")
         self.msg.pack(anchor="w", pady=(10, 0))
         buttons = tk.Frame(box, bg=T.BG)
@@ -120,7 +115,10 @@ class RegisterDialog(tk.Toplevel):
         if not name:
             self.msg.config(text="Type the resident's full name.", fg=T.RED)
             return
-        code = db.add_resident(name, self.cat.get() or "Regular", self.addr_e.get().strip())
+        if not self.cat.get():
+            self.msg.config(text="Choose the category: Senior Citizen, PWD or Low-income.", fg=T.RED)
+            return
+        code = db.add_resident(name, self.cat.get(), self.addr_e.get().strip())
         self.destroy()
         self.on_done(code)
 
@@ -128,8 +126,7 @@ class RegisterDialog(tk.Toplevel):
 class CheckoutDialog(tk.Toplevel):
     """Pay for everything in the cart. The customer chooses Regular price or With discount (resident ID).
 
-    Each medicine becomes one request in the Requests screen: the service queue when there is
-    enough free stock, otherwise the Pending list.
+    Placing the order dispenses the medicines at once (earliest expiry first) and prints the receipt.
     """
 
     def __init__(self, parent, lines, on_done, start_mode="regular"):
@@ -156,7 +153,7 @@ class CheckoutDialog(tk.Toplevel):
                 color=T.MUTED).pack(anchor="w", pady=(2, 8))
 
         frame, self.tree = T.table(box, [("name", "Medicine", 170), ("qty", "Qty", 44),
-                                         ("price", "Price", 84), ("goes", "Goes to", 96)],
+                                         ("price", "Price", 84), ("goes", "Status", 110)],
                                    height=min(max(len(self.lines), 2), 6))
         frame.pack(fill="x")
 
@@ -193,8 +190,13 @@ class CheckoutDialog(tk.Toplevel):
         self.res_label = T.label(self.id_box, ID_HINT, 10, color=T.MUTED, bg=T.CARD, wraplength=400,
                                  justify="left")
         self.res_label.pack(anchor="w", padx=16, pady=(8, 4))
-        T.button(self.id_box, "No ID yet? Register a new resident", self.register_new, "ghost").pack(
-            anchor="w", padx=16, pady=(0, 12))
+        if auth.is_admin():
+            T.button(self.id_box, "No ID yet? Register a new resident", self.register_new, "ghost").pack(
+                anchor="w", padx=16, pady=(0, 12))
+        else:
+            T.label(self.id_box, "No ID yet? Ask the Admin to register the resident, or choose Regular price.",
+                    9, color=T.MUTED, bg=T.CARD, wraplength=400, justify="left").pack(
+                anchor="w", padx=16, pady=(0, 12))
         self.load_names()
 
         self.total_label = T.label(box, "", 12, True, wraplength=400, justify="left")
@@ -292,21 +294,21 @@ class CheckoutDialog(tk.Toplevel):
     def update_prices(self):
         discounted = self.mode == "discount" and self.resident is not None
         category = self.resident["category"] if discounted else "Regular"
-        rows, total, saved, pending = [], 0.0, 0.0, 0
+        rows, total, saved, short_count = [], 0.0, 0.0, 0
         for i, (m, qty) in enumerate(self.lines):
             calc = subsidy.calculate(m["unit_price"], qty, category)
             total += calc["total"]
             saved += calc["subsidy"]
-            waits = free_stock(m["sku"]) < qty
-            pending += waits
-            rows.append((i, (m["name"], qty, f"{calc['total']:,.2f}", "Pending" if waits else "Queue"),
-                         "warn" if waits else None))
+            short = free_stock(m["sku"]) < qty
+            short_count += short
+            rows.append((i, (m["name"], qty, f"{calc['total']:,.2f}", "Not enough stock" if short else "Ready"),
+                         "bad" if short else None))
         T.fill(self.tree, rows)
         self.total_label.config(text=f"Total: PHP {total:,.2f}"
                                      + (f"   (you save PHP {saved:,.2f})" if saved else ""))
-        if pending:
-            self.note_label.config(text=f"{pending} medicine(s) have not enough free stock. They will wait in "
-                                        "the Pending list until stock arrives.", fg=T.YELLOW)
+        if short_count:
+            self.note_label.config(text=f"{short_count} medicine(s) have not enough stock. Go back and lower "
+                                        "the quantity.", fg=T.RED)
         elif self.mode == "discount" and self.resident is None:
             self.note_label.config(text="Scan the ID to see the discounted prices.", fg=T.MUTED)
         elif self.mode == "regular":
@@ -326,21 +328,41 @@ class CheckoutDialog(tk.Toplevel):
 
 
 def submit_order(parent, lines_in, resident, on_done):
-    """Save every medicine of the cart as a request and show one receipt.
+    """Sell the cart now: take the stock (earliest expiry first), save it as a sale, show one receipt.
 
     resident=None means a regular-price (walk-in) customer; otherwise the resident's discount applies.
+    Nothing is sold if any medicine is short, so the order is all or nothing.
     """
     user = auth.current_user()
+    staff_id = user["id"] if user else None
     buyer = resident if resident is not None else walk_in_resident()
     category = buyer["category"] if resident is not None else "Regular"
-    lines, total, saved = [], 0.0, 0.0
+
+    plans = []
     for m, qty in lines_in:
-        status = "Queued" if free_stock(m["sku"]) >= qty else "Pending"           # checked again right now
-        req_id = db.add_request(buyer["id"], m["sku"], qty, status, user["id"] if user else None)
+        allocations, shortfall = allocate_fefo(m["sku"], qty)        # checked again right now
+        if shortfall > 0:
+            messagebox.showerror("Not enough stock",
+                                 f"{m['name']}: only {qty - shortfall} left. Lower the quantity and try again.",
+                                 parent=parent)
+            return
+        plans.append((m, qty, allocations))
+
+    lines, total, saved = [], 0.0, 0.0
+    for m, qty, allocations in plans:
+        req_id = db.add_request(buyer["id"], m["sku"], qty, "Queued", staff_id)
+        request = {"id": req_id, "resident_id": buyer["id"], "sku": m["sku"], "quantity": qty}
         calc = subsidy.calculate(m["unit_price"], qty, category)
+        batch_info = ", ".join(f"{b['batch_no']} x{n}" for b, n in allocations)
+        try:
+            db.dispense(request, [(b["id"], n) for b, n in allocations], calc, batch_info, staff_id)
+        except ValueError as err:
+            db.set_request_status(req_id, "Cancelled")
+            messagebox.showerror("Could not sell", str(err), parent=parent)
+            return
         total += calc["total"]
         saved += calc["subsidy"]
-        lines.append((req_id, m["name"], qty, m["unit_price"], calc["total"], status))
+        lines.append((req_id, m["name"], qty, m["unit_price"], calc["total"], "Completed"))
     receipt = {"buyer": buyer["full_name"], "category": category, "lines": lines, "total": total,
                "saved": saved, "staff": user["full_name"] if user and "full_name" in user.keys() else ""}
     on_done()                                            # empties the cart and refreshes the cards
@@ -351,7 +373,7 @@ def receipt_text(r):
     """The receipt as plain text (shown on screen and saved to a file)."""
     w = 44
     out = ["BARANGAY MEDICINE SYSTEM".center(w), "ORDER RECEIPT".center(w),
-           datetime.now().strftime("%Y-%m-%d  %H:%M").center(w), "-" * w,
+           clock.now().strftime("%Y-%m-%d  %H:%M").center(w), "-" * w,
            f"Customer : {r['buyer']}", "Price     : " + ("Regular price" if r["category"] == "Regular" else f"{r['category']} discount")]
     if r["staff"]:
         out.append(f"Served by : {r['staff']}")
@@ -359,7 +381,7 @@ def receipt_text(r):
     for req_id, name, qty, price, line_total, status in r["lines"]:
         out.append(name[:w])
         out.append(f"  {qty} x {price:,.2f}".ljust(26) + f"{line_total:>10,.2f}")
-        out.append(f"  Request #{req_id}  {'in queue' if status == 'Queued' else 'waiting for stock'}")
+        out.append(f"  Sale #{req_id}")
     out.append("-" * w)
     if r["saved"]:
         out.append("Discount".ljust(26) + f"{-r['saved']:>10,.2f}")
@@ -534,6 +556,13 @@ class CatalogView(tk.Frame):
         self.render_cart()
 
     def add_to_cart(self, sku):
+        have = self.stock.get(sku, 0)
+        if have <= 0:
+            self.cart_msg.config(text="That medicine is out of stock.")
+            return
+        if self.cart.get(sku, 0) + 1 > have:
+            self.cart_msg.config(text=f"Only {have} in stock.")
+            return
         self.remember()
         self.cart[sku] = self.cart.get(sku, 0) + 1
         self.cart_msg.config(text="")
@@ -542,17 +571,6 @@ class CatalogView(tk.Frame):
     def selected_sku(self):
         sel = self.cart_tree.selection()
         return sel[0] if sel else None
-
-    def change_selected(self, delta):
-        sku = self.selected_sku()
-        if sku is None:
-            self.cart_msg.config(text="Click a medicine in the cart first.")
-            return
-        self.remember()
-        self.cart[sku] = self.cart.get(sku, 0) + delta
-        if self.cart[sku] <= 0:
-            del self.cart[sku]
-        self.render_cart(keep=sku)
 
     def remove_selected(self):
         sku = self.selected_sku()
@@ -592,8 +610,7 @@ class CatalogView(tk.Frame):
 
     def button_text(self, sku):
         m = self.medicine(sku)
-        waits = self.stock.get(sku, 0) <= 0
-        base = "Add (wait for stock)" if waits else "Add to order"
+        base = "Out of stock" if self.stock.get(sku, 0) <= 0 else "Add to order"
         qty = self.cart.get(sku, 0)
         return f"{base}  \u2022  {qty} in cart" if qty else base
 

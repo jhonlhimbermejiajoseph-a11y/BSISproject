@@ -1,4 +1,4 @@
-"""SQLite database layer: schema, sample data, and every query.
+"""SQLite database layer: schema, first-run accounts, and every query.
 
 All screens go through this file, so no SQL lives in the UI code.
 The database file (barangay_medicine.db) is created automatically on first run.
@@ -6,8 +6,9 @@ The database file (barangay_medicine.db) is created automatically on first run.
 import os
 import sqlite3
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import timedelta
 
+from src.utils import clock
 from src.utils.auth import hash_password
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -46,14 +47,15 @@ CREATE TABLE IF NOT EXISTS batches (
     quantity      INTEGER NOT NULL,
     delivered_qty INTEGER NOT NULL,
     expiry_date   TEXT NOT NULL,
-    received_date TEXT NOT NULL
+    received_date TEXT NOT NULL,
+    arrived       INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS requests (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     resident_id INTEGER NOT NULL REFERENCES residents(id),
     sku         TEXT NOT NULL REFERENCES medicines(sku),
     quantity    INTEGER NOT NULL,
-    status      TEXT NOT NULL DEFAULT 'Queued',   -- Queued, Pending, Completed, Cancelled
+    status      TEXT NOT NULL DEFAULT 'Queued',   -- Queued, Completed, Cancelled (older data may hold Pending)
     created_at  TEXT NOT NULL,
     staff_id    INTEGER
 );
@@ -121,17 +123,19 @@ def execute(sql, params=()):
 
 # ---------- small helpers ----------
 def today():
-    return date.today().isoformat()
+    return clock.today_str()
 
 
 def now():
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
+    return clock.now_str()
 
 
 def expiry_status(expiry_date):
-    """'Expired', 'Expiring soon' (within 90 days) or 'OK'."""
-    exp = date.fromisoformat(expiry_date)
-    t = date.today()
+    """'Expired', 'Expiring soon' (within 90 days) or 'OK'. An unreadable date counts as Expired."""
+    exp = clock.parse_date(expiry_date)
+    if exp is None:
+        return "Expired"
+    t = clock.today()
     if exp < t:
         return "Expired"
     if exp <= t + timedelta(days=EXPIRY_WARNING_DAYS):
@@ -148,7 +152,22 @@ def init_db():
     finally:
         conn.close()
     _migrate_roles()
+    _migrate_medicines()
+    _migrate_batches()
     _seed()
+
+
+def _migrate_medicines():
+    """Older databases have no 'active' column (1 = shown, 0 = archived). Add it to medicines and residents."""
+    for table in ("medicines", "residents"):
+        if "active" not in [r["name"] for r in query(f"PRAGMA table_info({table})")]:
+            execute(f"ALTER TABLE {table} ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+
+
+def _migrate_batches():
+    """Older databases have no 'arrived' column (1 = in stock, 0 = delivery still on its way)."""
+    if "arrived" not in [r["name"] for r in query("PRAGMA table_info(batches)")]:
+        execute("ALTER TABLE batches ADD COLUMN arrived INTEGER NOT NULL DEFAULT 1")
 
 
 def _migrate_roles():
@@ -182,7 +201,7 @@ def _migrate_roles():
 
 
 def _seed():
-    """Sample data for the demo. Runs only on the very first start."""
+    """First start only: create the three login accounts. Medicines and residents start empty."""
     if query("SELECT 1 FROM users LIMIT 1"):
         return
     for username, name, password, role in [
@@ -191,36 +210,6 @@ def _seed():
         ("checkup", "Check-up Doctor", "checkup123", "Check-up"),
     ]:
         add_user(username, name, password, role)
-
-    for sku, name, price, low in [
-        ("PARA500", "Paracetamol 500mg", 2.00, 50),
-        ("AMOX500", "Amoxicillin 500mg", 8.50, 30),
-        ("LOSA50", "Losartan 50mg", 6.00, 30),
-        ("METF500", "Metformin 500mg", 4.50, 30),
-        ("CETI10", "Cetirizine 10mg", 3.00, 20),
-        ("ORS", "Oral Rehydration Salts", 12.00, 15),   # no stock: good for the Pending demo
-    ]:
-        add_medicine(sku, name, price, low)
-
-    t = date.today()
-    for sku, batch_no, qty, days in [
-        ("PARA500", "B2601A", 100, 40),
-        ("PARA500", "B2602A", 200, 300),
-        ("AMOX500", "B2603A", 25, 120),
-        ("LOSA50", "B2604A", 60, 200),
-        ("METF500", "B2605A", 15, 60),
-        ("CETI10", "B2501X", 10, -15),     # already expired
-        ("CETI10", "B2607A", 80, 400),
-    ]:
-        add_batch(sku, batch_no, qty, (t + timedelta(days=days)).isoformat())
-
-    for name, category, address in [
-        ("Juan Dela Cruz", "Senior Citizen", "Purok 1"),
-        ("Maria Santos", "PWD", "Purok 2"),
-        ("Pedro Reyes", "Low-income", "Purok 3"),
-        ("Ana Lopez", "Regular", "Purok 4"),
-    ]:
-        add_resident(name, category, address)
 
 
 # ---------- users ----------
@@ -246,7 +235,7 @@ def delete_user(user_id):
 
 # ---------- residents ----------
 def get_residents():
-    return query("SELECT * FROM residents ORDER BY id")
+    return query("SELECT * FROM residents WHERE active = 1 ORDER BY id")
 
 
 def add_resident(full_name, category, address=""):
@@ -261,15 +250,37 @@ def add_resident(full_name, category, address=""):
 
 
 def delete_resident(resident_id):
-    execute("DELETE FROM residents WHERE id = ?", (resident_id,))
+    """Delete a resident for good, with their requests, sales and prescriptions."""
+    conn = connect()
+    try:
+        conn.execute("DELETE FROM transactions WHERE resident_id = ?", (resident_id,))
+        conn.execute("DELETE FROM requests WHERE resident_id = ?", (resident_id,))
+        conn.execute("DELETE FROM prescription_items WHERE prescription_id IN "
+                     "(SELECT id FROM prescriptions WHERE resident_id = ?)", (resident_id,))
+        conn.execute("DELETE FROM prescriptions WHERE resident_id = ?", (resident_id,))
+        conn.execute("DELETE FROM residents WHERE id = ?", (resident_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return "deleted"
 
 
 # ---------- medicines ----------
 def get_medicines():
-    return query("SELECT * FROM medicines ORDER BY name")
+    return query("SELECT * FROM medicines WHERE active = 1 ORDER BY name")
 
 
 def add_medicine(sku, name, unit_price, low_stock_level=20):
+    """Add a medicine. A deleted (archived) code is brought back as a fresh medicine with no stock."""
+    old = get_medicine(sku)
+    if old and not old["active"]:
+        execute("UPDATE batches SET quantity = 0 WHERE sku = ?", (sku,))
+        execute("UPDATE medicines SET name = ?, unit_price = ?, low_stock_level = ?, active = 1 WHERE sku = ?",
+                (name, unit_price, low_stock_level, sku))
+        return
     execute(
         "INSERT INTO medicines (sku, name, unit_price, low_stock_level) VALUES (?, ?, ?, ?)",
         (sku, name, unit_price, low_stock_level),
@@ -287,14 +298,30 @@ def update_medicine(sku, name, unit_price, low_stock_level):
 
 
 def delete_medicine(sku):
-    execute("DELETE FROM medicines WHERE sku = ?", (sku,))
+    """Delete a medicine for good: its batches, its sales and request records, and its lines in
+    prescriptions (a prescription left with no lines is removed too). The code can be added again."""
+    conn = connect()
+    try:
+        conn.execute("DELETE FROM transactions WHERE sku = ?", (sku,))
+        conn.execute("DELETE FROM requests WHERE sku = ?", (sku,))
+        conn.execute("DELETE FROM prescription_items WHERE sku = ?", (sku,))
+        conn.execute("DELETE FROM prescriptions WHERE id NOT IN (SELECT prescription_id FROM prescription_items)")
+        conn.execute("DELETE FROM batches WHERE sku = ?", (sku,))
+        conn.execute("DELETE FROM medicines WHERE sku = ?", (sku,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return "deleted"
 
 
 def stock_by_sku():
     """{sku: units that can still be dispensed (not expired)}"""
     rows = query(
         "SELECT sku, SUM(quantity) AS total FROM batches "
-        "WHERE quantity > 0 AND expiry_date >= ? GROUP BY sku",
+        "WHERE quantity > 0 AND arrived = 1 AND expiry_date >= ? GROUP BY sku",
         (today(),),
     )
     return {r["sku"]: r["total"] for r in rows}
@@ -310,23 +337,36 @@ def get_batches(sku=None, in_stock_only=False):
         "SELECT b.*, m.name AS medicine_name, m.low_stock_level "
         "FROM batches b JOIN medicines m ON m.sku = b.sku"
     )
-    where, params = [], []
+    where, params = ["m.active = 1"], []
     if sku:
         where.append("b.sku = ?")
         params.append(sku)
-    if in_stock_only:
-        where.append("b.quantity > 0")
+    if in_stock_only:                      # only deliveries that have arrived count as stock
+        where.append("b.quantity > 0 AND b.arrived = 1")
     if where:
         sql += " WHERE " + " AND ".join(where)
     return query(sql + " ORDER BY b.id", params)
 
 
-def add_batch(sku, batch_no, quantity, expiry_date):
+def add_batch(sku, batch_no, quantity, expiry_date, arrived=True):
+    """Record a delivery. arrived=False means it is still on its way and is not stock yet."""
     return execute(
-        "INSERT INTO batches (sku, batch_no, quantity, delivered_qty, expiry_date, received_date) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (sku, batch_no, quantity, quantity, expiry_date, now()),
+        "INSERT INTO batches (sku, batch_no, quantity, delivered_qty, expiry_date, received_date, arrived) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (sku, batch_no, quantity, quantity, expiry_date, now(), 1 if arrived else 0),
     )
+
+
+def mark_arrived(batch_id):
+    """The delivery has come: it becomes stock now. Returns False if it was already marked."""
+    conn = connect()
+    try:
+        cur = conn.execute("UPDATE batches SET arrived = 1, received_date = ? WHERE id = ? AND arrived = 0",
+                           (now(), batch_id))
+        conn.commit()
+        return cur.rowcount == 1
+    finally:
+        conn.close()
 
 
 def get_batch(batch_id):
@@ -344,35 +384,13 @@ def delete_batch(batch_id):
     execute("DELETE FROM batches WHERE id = ?", (batch_id,))
 
 
-# ---------- requests ----------
-_REQUEST_SQL = """
-    SELECT r.id, r.resident_id, r.sku, r.quantity, r.status, r.created_at,
-           res.scanned_id, res.full_name AS resident_name, res.category,
-           m.name AS medicine_name, m.unit_price
-    FROM requests r
-    JOIN residents res ON res.id = r.resident_id
-    JOIN medicines m ON m.sku = r.sku
-"""
-
-
+# ---------- sales (each medicine sold is one request, completed at once) ----------
 def add_request(resident_id, sku, quantity, status, staff_id):
     return execute(
         "INSERT INTO requests (resident_id, sku, quantity, status, created_at, staff_id) "
         "VALUES (?, ?, ?, ?, ?, ?)",
         (resident_id, sku, quantity, status, now(), staff_id),
     )
-
-
-def get_requests(status=None):
-    """Oldest first, so the result is already in arrival (FIFO) order."""
-    if status:
-        return query(_REQUEST_SQL + " WHERE r.status = ? ORDER BY r.id", (status,))
-    return query(_REQUEST_SQL + " ORDER BY r.id")
-
-
-def get_request(request_id):
-    rows = query(_REQUEST_SQL + " WHERE r.id = ?", (request_id,))
-    return rows[0] if rows else None
 
 
 def set_request_status(request_id, status):

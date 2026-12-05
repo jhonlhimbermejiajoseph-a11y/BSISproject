@@ -1,5 +1,4 @@
-"""
-qr_scanner.py  -  put this file inside your  src/  folder.
+"""qr_scanner.py - put this file inside your src/ folder.
 
 Install once:
     pip install opencv-python pillow pyzbar
@@ -10,7 +9,7 @@ read automatically and checked with YOUR lookup function:
     found     ->  big green check mark  +  medicine name
     not found ->  red cross
 
-Usage inside pharmacy_app.py:
+Usage:
     from src.qr_scanner import open_scanner
 
     def lookup_medicine(code):
@@ -147,13 +146,13 @@ class QRScannerWindow:
             print("Lookup error:", e)
 
         if info:
-            self.status.configure(text="\u2705", fg="#2ecc71")           # check mark
+            self.status.configure(text="✅", fg="#2ecc71")           # check mark
             self.detail.configure(text=f"{info}", fg="#2ecc71")
             _beep(True)
             if self.on_success:
                 self.on_success(code, info)
         else:
-            self.status.configure(text="\u274C", fg="#e74c3c")           # red cross
+            self.status.configure(text="❌", fg="#e74c3c")           # red cross
             self.detail.configure(text=f"Not found: {code}", fg="#e74c3c")
             _beep(False)
 

@@ -1,17 +1,16 @@
-import sqlite3
 import tkinter as tk
 from tkinter import messagebox
 
 from src.dsa.hash_table import HashTable
 from src.dsa.merge_sort import merge_sort
 from src.ui import theme as T
+from src.ui.catalog_view import DISCOUNT_CATEGORIES, WALK_IN
 from src.ui.id_card_dialog import IdCardDialog
 from src.ui.inventory_view import stat_tile
 from src.utils import auth, database as db, receipt, subsidy
 from src.utils.scanner import bind_scanner
 
 
-WALK_IN = "Walk-in customer"      # internal buyer for customers without an ID; never shown in this list
 BLUE = "#3aa0ff"
 
 
@@ -25,7 +24,8 @@ class ResidentsView(tk.Frame):
 
     # ---------- layout ----------
     def _build(self):
-        T.header(self, "Residents", "Register residents and look them up by ID or name.").pack(
+        T.header(self, "Residents", "Register residents and look them up by ID or name." if auth.is_admin()
+                 else "Look up residents by ID or name. The Admin registers new residents.").pack(
             fill="x", padx=28, pady=(22, 12))
 
         tiles = tk.Frame(self, bg=T.BG)
@@ -55,24 +55,24 @@ class ResidentsView(tk.Frame):
         self.find_label = T.label(find, "", 10, color=T.MUTED, justify="left")
         self.find_label.pack(anchor="w", padx=16, pady=(8, 14))
 
-        # register
-        reg = T.card(self)
-        reg.pack(fill="x", padx=28, pady=(12, 0))
-        T.label(reg, "Register new resident", 11, True).pack(anchor="w", padx=16, pady=(14, 6))
-        row = tk.Frame(reg, bg=T.CARD)
-        row.pack(fill="x", padx=16, pady=(0, 14))
-        box, self.name_entry = T.labeled_entry(row, "Full name", 26)
-        box.pack(side="left", padx=(0, 10))
-        box, self.cat_combo = T.labeled_combo(row, "Category", 16, subsidy.CATEGORIES)
-        box.pack(side="left", padx=(0, 10))
-        self.cat_combo.current(0)
-        box, self.addr_entry = T.labeled_entry(row, "Address", 26)
-        box.pack(side="left", padx=(0, 10))
-        T.button(row, "Register", self.register).pack(side="left", anchor="s")
-        # press Enter in the name or address box = Register
-        self.name_entry.bind("<Return>", lambda e: self.register())
-        self.addr_entry.bind("<Return>", lambda e: self.register())
-        self.name_entry.focus_set()
+        # register (Admin only, so nobody can register themselves for a discount)
+        if auth.is_admin():
+            reg = T.card(self)
+            reg.pack(fill="x", padx=28, pady=(12, 0))
+            T.label(reg, "Register new resident", 11, True).pack(anchor="w", padx=16, pady=(14, 6))
+            row = tk.Frame(reg, bg=T.CARD)
+            row.pack(fill="x", padx=16, pady=(0, 14))
+            box, self.name_entry = T.labeled_entry(row, "Full name", 26)
+            box.pack(side="left", padx=(0, 10))
+            box, self.cat_combo = T.labeled_combo(row, "Category", 16, DISCOUNT_CATEGORIES)
+            box.pack(side="left", padx=(0, 10))
+            box, self.addr_entry = T.labeled_entry(row, "Address", 26)
+            box.pack(side="left", padx=(0, 10))
+            T.button(row, "Register", self.register).pack(side="left", anchor="s")
+            # press Enter in the name or address box = Register
+            self.name_entry.bind("<Return>", lambda e: self.register())
+            self.addr_entry.bind("<Return>", lambda e: self.register())
+            self.name_entry.focus_set()
 
         # table
         bar = tk.Frame(self, bg=T.BG)
@@ -129,9 +129,15 @@ class ResidentsView(tk.Frame):
         self.find_label.config(text="")
 
     def register(self):
+        if not auth.is_admin():
+            messagebox.showinfo("Admin only", "Only the Admin can register residents.")
+            return
         name = self.name_entry.get().strip()
         if not name:
             messagebox.showwarning("Missing name", "Enter the resident's full name.")
+            return
+        if not self.cat_combo.get():
+            messagebox.showwarning("Missing category", "Choose Senior Citizen, PWD or Low-income.")
             return
         code = db.add_resident(name, self.cat_combo.get(), self.addr_entry.get().strip())
         self.name_entry.delete(0, "end")
@@ -155,7 +161,7 @@ class ResidentsView(tk.Frame):
         IdCardDialog(self, resident)
 
     def change_category(self):
-        """Admin: fix a resident's category (Regular, Senior Citizen, PWD, Low-income) so the discount is right."""
+        """Admin: fix a resident's category (Senior Citizen, PWD or Low-income) so the discount is right."""
         sel = self.tree.selection()
         if not sel:
             messagebox.showinfo("Select a resident", "Click a resident in the table first.")
@@ -172,14 +178,9 @@ class ResidentsView(tk.Frame):
             messagebox.showinfo("Select a resident", "Click a resident in the table first.")
             return
         resident = self.by_id.get(sel[0])
-        if not messagebox.askyesno("Delete resident", f"Delete {resident['full_name']} ({resident['scanned_id']})?"):
+        if not messagebox.askyesno("Delete resident", f"Delete {resident['full_name']} ({resident['scanned_id']}) for good?\nTheir sales and prescriptions are removed too."):
             return
-        try:
-            db.delete_resident(resident["id"])
-        except sqlite3.Error:                                  # the resident has requests or prescriptions
-            messagebox.showerror("Cannot delete", f"{resident['full_name']} already has medicine requests or "
-                                                  "prescriptions, so the record must be kept.")
-            return
+        db.delete_resident(resident["id"])
         self.find_label.config(text=f"Deleted {resident['full_name']}.", fg=T.MUTED)
         self.refresh()
 
@@ -233,7 +234,7 @@ class CategoryDialog(tk.Toplevel):
         T.label(box, "Change category", 14, True).pack(anchor="w")
         T.label(box, f"{resident['full_name']}  \u2022  {resident['scanned_id']}", 10,
                 color=T.MUTED).pack(anchor="w", pady=(2, 12))
-        cbox, self.combo = T.labeled_combo(box, "Category", 24, subsidy.CATEGORIES)
+        cbox, self.combo = T.labeled_combo(box, "Category", 24, DISCOUNT_CATEGORIES)
         cbox.pack(fill="x")
         self.combo.set(resident["category"])
         self.combo.bind("<<ComboboxSelected>>", lambda e: self.show_rate())

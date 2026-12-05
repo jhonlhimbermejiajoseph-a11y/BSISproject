@@ -1,13 +1,11 @@
-"""
-qr_viewer.py  -  put this file inside your  src/  folder (next to qr_generator.py).
+"""qr_viewer.py - put this file inside your src/ folder (next to qr_generator.py).
 
 Shows a popup window with the QR code of a medicine, plus buttons to
 Save a copy, Open the QR folder, or Close.
 
-Usage inside pharmacy_app.py:
+Usage:
     from src.qr_viewer import show_qr_window
 
-    # in a button command:
     show_qr_window(self, medicine_id, medicine_name)
 """
 
@@ -23,8 +21,8 @@ QR_DISPLAY_SIZE = 320  # pixels shown in the window
 
 
 def show_qr_window(parent, data: str, label: str = "") -> None:
-    """
-    Open a popup showing the QR code for `data`.
+    """Open a popup showing the QR code for `data`.
+
     The QR image is created (or refreshed) and saved in the qrcodes/ folder.
     """
     if not data:
@@ -51,10 +49,8 @@ def show_qr_window(parent, data: str, label: str = "") -> None:
     img_label.image = photo  # keep a reference so it doesn't disappear
     img_label.pack(padx=20, pady=(20, 8))
 
-    tk.Label(win, text=f"Code: {data}", bg="white", fg="#555",
-             font=("Segoe UI", 10)).pack()
-    tk.Label(win, text=path, bg="white", fg="#999",
-             font=("Segoe UI", 8), wraplength=340).pack(pady=(2, 10))
+    tk.Label(win, text=f"Code: {data}", bg="white", fg="#555", font=("Segoe UI", 10)).pack()
+    tk.Label(win, text=path, bg="white", fg="#999", font=("Segoe UI", 8), wraplength=340).pack(pady=(2, 10))
 
     # ---- Buttons ----
     def save_copy():

@@ -63,9 +63,6 @@ class MinHeap:
         """Return the smallest item without removing it, or None if empty."""
         return self._data[0][2] if self._data else None
 
-    def peek_priority(self):
-        return self._data[0][0] if self._data else None
-
     def is_empty(self):
         return not self._data
 
@@ -89,24 +86,5 @@ class MinHeap:
         while self._data and should_drop(self._data[0][2]):
             self.pop()
 
-    def to_sorted_list(self):
-        """Return all items in expiry order WITHOUT changing the heap."""
-        return [entry[2] for entry in sorted(self._data, key=lambda e: e[:2])]
-
     def __len__(self):
         return len(self._data)
-
-    def __repr__(self):
-        return f"MinHeap(size={len(self._data)}, next={self.peek_priority()})"
-
-
-if __name__ == "__main__":
-    # quick self-test: run `python min_heap.py`
-    batches = MinHeap()
-    batches.push("2026-12-01", {"batch_no": "B3", "quantity": 40})
-    batches.push("2026-03-15", {"batch_no": "B1", "quantity": 10})
-    batches.push("2026-08-20", {"batch_no": "B2", "quantity": 25})
-    print(batches.peek())      # B1 expires first
-    print(batches.pop())       # B1
-    print(batches.pop())       # B2
-    print(len(batches), "batch left")

@@ -1,7 +1,7 @@
 """Merge sort, written from scratch for the project.
 
-Used for sorting inventory reports, request records, and subsidy summaries
-by date, quantity, or status.
+Used to sort lists on screen (reports, deliveries, residents, medicines) and
+to build the balanced search tree.
 
 Time: O(n log n) in all cases. Stable: equal items keep their original order,
 which is handy when sorting by one column after another.
@@ -61,20 +61,3 @@ def _reverse_stable(sorted_items, key):
         result.extend(sorted_items[j:i])
         i = j
     return result
-
-
-# ---------- convenience helpers for the reports screen ----------
-def sort_by_field(rows, field, reverse=False):
-    """Sort a list of dict rows by one column name."""
-    return merge_sort(rows, key=lambda r: r[field], reverse=reverse)
-
-
-if __name__ == "__main__":
-    # quick self-test: run `python merge_sort.py`
-    data = [
-        {"med": "Paracetamol", "qty": 50, "status": "OK"},
-        {"med": "Amoxicillin", "qty": 5, "status": "Low"},
-        {"med": "Losartan", "qty": 20, "status": "OK"},
-    ]
-    print([r["med"] for r in sort_by_field(data, "qty")])                 # lowest first
-    print([r["med"] for r in sort_by_field(data, "qty", reverse=True)])   # highest first

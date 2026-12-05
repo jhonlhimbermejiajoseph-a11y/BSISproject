@@ -63,9 +63,7 @@ def save_slip(rx):
     y += 40
     rule(y)
     y += 16
-    for label, value in [("Date", rx["created_at"]), ("Resident", rx["resident_name"]),
-                         ("Resident ID", rx["scanned_id"]), ("Category", rx["category"]),
-                         ("Check-up by", rx.get("staff_name") or "-")]:
+    for label, value in [("Date", rx["created_at"]), ("Check-up by", rx.get("staff_name") or "-")]:
         d.text((M, y), f"{label}:", font=f_bold, fill="black")
         d.text((M + 170, y), str(value), font=f_text, fill="black")
         y += 32

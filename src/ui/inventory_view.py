@@ -2,13 +2,17 @@ import os
 import re
 import sqlite3
 import tkinter as tk
-from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
 from src.dsa.bst import BST
 from src.dsa.merge_sort import merge_sort
 from src.ui import theme as T
-from src.utils import auth, database as db
+from src.utils import auth, clock, database as db
+
+try:                                    # optional: drag & drop (uv add tkinterdnd2)
+    from tkinterdnd2 import DND_FILES, DND_TEXT
+except ImportError:
+    DND_FILES = DND_TEXT = None
 
 STATUS_TAG = {"OK": "ok", "Low stock": "warn", "Expiring soon": "warn",
               "Expired": "bad", "Out of stock": "bad"}
@@ -21,7 +25,7 @@ FILTERS = [("All", None), ("Low stock", "Low stock"), ("Expiring", "Expiring soo
 IMAGE_DIR = os.path.join(T.ASSETS_DIR, "medicines")      # one picture per medicine code
 PICTURE_TYPES = [("Pictures", "*.png *.jpg *.jpeg *.gif *.webp *.bmp"), ("All files", "*.*")]
 PILLOW_HINT = "Pictures need Pillow. Open the PyCharm Terminal and run:\n    uv add pillow"
-ADD_HINT = "Record stock for a new medicine in the Deliveries screen."
+ADD_HINT = "Stock comes from the Deliveries screen: record a delivery there."
 PANEL_W, PIC_W, PIC_H = 290, 258, 170
 CARD_W, CARD_H = 198, 322                      # medicine cards (Cards view)
 
@@ -38,6 +42,150 @@ def save_medicine_image(sku, source_path):
     img = Image.open(source_path).convert("RGBA")
     img.thumbnail((600, 600))
     img.save(_image_path(sku), "PNG")
+
+
+# ---------- picture chooser: drop zone + Browse button ----------
+PICTURE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
+
+
+def ask_picture(dialog):
+    """Open the file window on top of the dialog and return the chosen path ('' if cancelled)."""
+    dialog.update_idletasks()
+    try:
+        dialog.grab_release()
+        dialog.attributes("-topmost", True)      # keeps the file window from hiding behind it
+        dialog.update()
+        return filedialog.askopenfilename(parent=dialog, title="Choose a picture of the medicine",
+                                          filetypes=PICTURE_TYPES)
+    finally:
+        dialog.attributes("-topmost", False)
+        dialog.lift()
+        dialog.grab_set()
+
+
+class PictureDrop(tk.Frame):
+    """A box where you can drag a picture file in (or click Browse). Calls on_pick(path)."""
+
+    def __init__(self, parent, on_pick, browse, current_sku=None):
+        super().__init__(parent, bg=T.CARD, highlightthickness=2, highlightbackground=T.BORDER)
+        self.on_pick = on_pick
+        self.photo = None
+        self.empty_text = ("Drag a picture here, click to browse\nor press Ctrl+V to paste a copied picture"
+                           if DND_FILES else
+                           "Click to browse, or press Ctrl+V to paste a copied picture or file path\n"
+                           "(for drag & drop run:  uv add tkinterdnd2)")
+        self.preview = tk.Label(self, bg=T.CARD, fg=T.MUTED, font=("Segoe UI", 10),
+                                text=self.empty_text, width=38, height=7, cursor="hand2",
+                                wraplength=260)
+        self.preview.pack(padx=6, pady=6)
+        for widget in (self, self.preview):
+            widget.bind("<Button-1>", lambda e: self.after(80, browse))
+        top = self.winfo_toplevel()
+        top.bind("<Control-v>", lambda e: self.paste(), add="+")
+        if DND_FILES:
+            for widget in (self, self.preview, top):
+                try:
+                    widget.drop_target_register(DND_FILES, DND_TEXT)
+                    widget.dnd_bind("<<Drop>>", self.dropped)
+                except Exception:
+                    pass
+        if current_sku and os.path.exists(_image_path(current_sku)):
+            self.show(_image_path(current_sku))
+
+    def dropped(self, event):
+        """A file from Explorer, or a picture link dragged from a web page."""
+        items = self.tk.splitlist(event.data)
+        if items:
+            path = items[0].strip()
+            if path.lower().startswith(("http://", "https://")):
+                path = self.download(path)
+            if path:
+                self.accept(path)
+        return event.action
+
+    def download(self, url):
+        import tempfile
+        import urllib.request
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(request, timeout=10) as reply:
+                data = reply.read()
+            fd, path = tempfile.mkstemp(suffix=".png")
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            return path
+        except Exception:
+            messagebox.showwarning("Picture", "Could not get that picture from the web.\n"
+                                   "Right-click it, choose Copy image, then press Ctrl+V here.",
+                                   parent=self.winfo_toplevel())
+            return ""
+
+    def paste_path(self):
+        """Clipboard holds a file path (e.g. Explorer > Shift+right-click > Copy as path)."""
+        try:
+            text = self.clipboard_get().strip().strip('"')
+        except tk.TclError:
+            return False
+        return os.path.isfile(text) and self.accept(text)
+
+    def paste(self):
+        """Use a picture (or a copied image file) from the clipboard."""
+        import tempfile
+        try:
+            from PIL import Image, ImageGrab
+            clip = ImageGrab.grabclipboard()
+        except Exception:
+            clip = None
+        if isinstance(clip, list) and clip:
+            self.accept(clip[0])
+        elif clip is not None and hasattr(clip, "save"):
+            fd, path = tempfile.mkstemp(suffix=".png")
+            os.close(fd)
+            clip.save(path, "PNG")
+            self.accept(path)
+        elif self.paste_path():
+            return
+        else:
+            messagebox.showinfo("Picture", "No picture on the clipboard.\n"
+                                "Right-click a picture, choose Copy image, then press Ctrl+V here.",
+                                parent=self.winfo_toplevel())
+
+    def accept(self, path):
+        """Check the file is a real picture, show it and tell the dialog."""
+        if not os.path.isfile(path) or not (path.lower().endswith(PICTURE_EXTS) or self.is_picture(path)):
+            messagebox.showwarning("Picture", "Please use a picture file (PNG, JPG, GIF, WEBP or BMP).",
+                                   parent=self.winfo_toplevel())
+            return False
+        if not self.show(path):
+            messagebox.showwarning("Picture", "That picture could not be opened.",
+                                   parent=self.winfo_toplevel())
+            return False
+        self.on_pick(path)
+        return True
+
+    @staticmethod
+    def is_picture(path):
+        try:
+            from PIL import Image
+            Image.open(path).verify()
+            return True
+        except Exception:
+            return False
+
+    def show(self, path):
+        try:
+            from PIL import Image, ImageTk
+            img = Image.open(path).convert("RGBA")
+            img.thumbnail((200, 120))
+            self.photo = ImageTk.PhotoImage(img)
+        except Exception:
+            return False
+        self.preview.config(image=self.photo, text="", width=0, height=0)
+        return True
+
+    def clear(self):
+        self.photo = None
+        self.preview.config(image="", text=self.empty_text, width=38, height=7)
 
 
 def remove_medicine_image(sku):
@@ -119,8 +267,7 @@ class InventoryView(tk.Frame):
         for text, mode in (("Table", "table"), ("Cards", "cards")):          # how to show the medicines
             btn = tk.Button(top, text=text, relief="flat", bd=0, font=T.FONT, padx=12, pady=5,
                             cursor="hand2", highlightthickness=0, command=lambda m=mode: self.set_view(m))
-            btn.pack(side="right", padx=(6, 0) if mode == "cards" else (6, 0), anchor="s",
-                     pady=(0, 2))
+            btn.pack(side="right", padx=(6, 0), anchor="s", pady=(0, 2))
             self.view_buttons[mode] = btn
 
         stats = tk.Frame(self, bg=T.BG)
@@ -524,12 +671,9 @@ class InventoryView(tk.Frame):
         else:
             sku = self.by_iid[iid]["sku"]
             name = self.meds[sku]["name"]
-            if messagebox.askyesno("Delete medicine", f"Delete {name} ({sku}) and all its batches?"):
-                try:
-                    db.delete_medicine(sku)
-                    remove_medicine_image(sku)
-                except sqlite3.IntegrityError:
-                    messagebox.showerror("Cannot delete", "This medicine already has request history.")
+            if messagebox.askyesno("Delete medicine", f"Delete {name} ({sku}) for good?\nIts batches and sales records are removed too."):
+                db.delete_medicine(sku)
+                remove_medicine_image(sku)
         self.selected = None
         self.refresh()
 
@@ -564,7 +708,8 @@ class AddDialog(tk.Toplevel):
         self.low_e.insert(0, "20")
 
         T.label(body, "Picture", 11, True).pack(anchor="w", pady=(16, 6), **pad)
-        T.button(body, "Choose picture", self.choose_image, "ghost").pack(anchor="w", **pad)
+        self.drop = PictureDrop(body, self.set_image, self.choose_image)
+        self.drop.pack(anchor="w", **pad)
         self.hint = T.label(body, "No picture chosen. " + ADD_HINT, 9, color=T.MUTED,
                             wraplength=380, justify="left")
         self.hint.pack(anchor="w", pady=(6, 0), **pad)
@@ -580,11 +725,13 @@ class AddDialog(tk.Toplevel):
         self.sku_e.focus_set()
 
     def choose_image(self):
-        path = filedialog.askopenfilename(parent=self, title="Choose a picture of the medicine",
-                                          filetypes=PICTURE_TYPES)
+        path = ask_picture(self)
         if path:
-            self.new_image = path
-            self.hint.config(text=f"Picture selected: {os.path.basename(path)}.  {ADD_HINT}")
+            self.drop.accept(path)
+
+    def set_image(self, path):
+        self.new_image = path
+        self.hint.config(text=f"Picture selected: {os.path.basename(path)}.  {ADD_HINT}")
 
     def add(self):
         sku = self.sku_e.get().strip().upper()
@@ -665,7 +812,8 @@ class EditDialog(tk.Toplevel):
         T.label(body, "Picture", 11, True).pack(anchor="w", pady=(16, 6), **pad)
         line = tk.Frame(body, bg=T.CARD)
         line.pack(fill="x", **pad)
-        T.button(line, "Choose picture", self.choose_image, "ghost").pack(side="left")
+        self.drop = PictureDrop(line, self.set_image, self.choose_image, self.sku)
+        self.drop.pack(side="left")
         T.button(line, "Remove picture", self.mark_remove, "danger").pack(side="left", padx=8)
         has = os.path.exists(_image_path(self.sku))
         self.pic_status = T.label(body, "Current picture will be kept." if has else "No picture yet.",
@@ -682,14 +830,17 @@ class EditDialog(tk.Toplevel):
         self.grab_set()
 
     def choose_image(self):
-        path = filedialog.askopenfilename(parent=self, title="Choose a picture of the medicine",
-                                          filetypes=PICTURE_TYPES)
+        path = ask_picture(self)
         if path:
-            self.new_image, self.remove_image = path, False
-            self.pic_status.config(text=f"New picture: {os.path.basename(path)}")
+            self.drop.accept(path)
+
+    def set_image(self, path):
+        self.new_image, self.remove_image = path, False
+        self.pic_status.config(text=f"New picture: {os.path.basename(path)}")
 
     def mark_remove(self):
         self.new_image, self.remove_image = None, True
+        self.drop.clear()
         self.pic_status.config(text="The picture will be removed when you save.")
 
     def save(self):
@@ -707,9 +858,11 @@ class EditDialog(tk.Toplevel):
         batch_args = None
         if self.batch:
             batch_no = self.batch_e.get().strip()
+            expiry = clock.parse_date(self.exp_e.get())
             try:
                 qty = int(self.qty_e.get())
-                expiry = datetime.strptime(self.exp_e.get().strip(), "%Y-%m-%d").date()
+                if expiry is None:
+                    raise ValueError
             except ValueError:
                 messagebox.showwarning("Check the batch", "Quantity must be a whole number and the "
                                        "expiry date must look like 2027-06-30.", parent=self)

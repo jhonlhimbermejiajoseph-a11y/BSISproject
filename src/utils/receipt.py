@@ -3,6 +3,8 @@ import os
 import subprocess
 import sys
 
+from src.utils import clock
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RECEIPT_DIR = os.path.join(ROOT, "receipts")
 WIDTH = 42
@@ -74,10 +76,9 @@ def build_registration_text(resident, staff_name, date_text):
 
 def save_registration(resident, staff_name):
     """Write receipts/registration_<ID>.txt and return the path."""
-    from datetime import datetime
     os.makedirs(RECEIPT_DIR, exist_ok=True)
     path = os.path.join(RECEIPT_DIR, f"registration_{resident['scanned_id']}.txt")
-    text = build_registration_text(resident, staff_name, datetime.now().strftime("%Y-%m-%d %H:%M"))
+    text = build_registration_text(resident, staff_name, clock.now_str())
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
     return path
@@ -97,8 +98,6 @@ def print_receipt(path):
     try:
         if sys.platform.startswith("win"):
             os.startfile(path, "print")
-        elif sys.platform == "darwin":
-            subprocess.run(["lp", path], check=False)
         else:
             subprocess.run(["lp", path], check=False)
     except OSError:

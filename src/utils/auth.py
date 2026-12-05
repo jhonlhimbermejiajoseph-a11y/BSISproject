@@ -7,9 +7,9 @@ ROLES = ("BHW", "Check-up", "Admin")
 
 # Sidebar screens each role is allowed to open (the order here is the sidebar order).
 PERMISSIONS = {
-    "BHW": ["Medicines", "Requests", "Prescriptions", "Residents"],
+    "BHW": ["Medicines", "Prescriptions", "Residents"],             # sells at the counter, stock goes out at once
     "Check-up": ["Check-up", "Medicines"],
-    "Admin": ["Reports", "Requests", "Inventory", "Deliveries", "Residents", "Users"],   # monitors, manages and serves the queue
+    "Admin": ["Reports", "Inventory", "Deliveries", "Residents", "Users"],    # monitors and manages
 }
 
 _current_user = None
@@ -61,11 +61,6 @@ def screens_for_role(role):
 
 def can_access(screen):
     return bool(_current_user) and screen in screens_for_role(_current_user["role"])
-
-
-def can_serve_requests():
-    """Only Admin serves the queue (Serve next, Cancel, Re-check). The BHW can only see the requests."""
-    return bool(_current_user) and _current_user["role"] == "Admin"
 
 
 def can_manage_inventory():

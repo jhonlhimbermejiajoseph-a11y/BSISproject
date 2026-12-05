@@ -125,11 +125,6 @@ class MinHeapTests(unittest.TestCase):
         h.drop_while(lambda b: b["quantity"] <= 0)
         self.assertEqual(h.peek()["expiry_date"], "2026-02-01")
 
-    def test_sorted_list_does_not_change_heap(self):
-        order = [b["batch_no"] for b in self.heap.to_sorted_list()]
-        self.assertEqual(order, ["B1", "B2", "B3"])
-        self.assertEqual(len(self.heap), 3)
-
 
 class BSTTests(unittest.TestCase):
     def setUp(self):

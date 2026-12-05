@@ -192,5 +192,3 @@ class IdCardDialog(tk.Toplevel):
         T.button(row, "Print / Open", lambda: design.open_file(path)).pack(side="left", padx=4)
         T.button(row, "Retake photo", self.show_capture, "ghost").pack(side="left", padx=4)
         T.button(row, "Close", self.close, "ghost").pack(side="left", padx=4)
-        if self.photo is None and not os.path.exists(design.photo_path(r)):
-            self.cap = None

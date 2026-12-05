@@ -1,5 +1,4 @@
-"""
-qr_detect.py  -  put this file inside your  src/  folder.
+"""qr_detect.py - put this file inside your src/ folder.
 
 A STRONG QR detector. It keeps trying until it can read the code:
   1. reads the normal camera picture
@@ -146,8 +145,9 @@ class QRDetector:
                     text = r.data.decode("utf-8", errors="ignore")
                     poly = np.array([(p.x, p.y) for p in r.polygon], np.float32)
                     if len(poly) != 4:
-                        l, t, w, h = r.rect
-                        poly = np.array([[l, t], [l + w, t], [l + w, t + h], [l, t + h]], np.float32)
+                        left, top, w, h = r.rect
+                        poly = np.array([[left, top], [left + w, top], [left + w, top + h],
+                                         [left, top + h]], np.float32)
                     return text, poly
             except Exception:
                 pass
