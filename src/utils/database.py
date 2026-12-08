@@ -452,6 +452,21 @@ def get_transactions():
     return query(_TRANSACTION_SQL + " ORDER BY t.id")
 
 
+DISCOUNT_LIMIT = 3          # discounted purchases one resident may make in a calendar month
+
+
+def discount_uses(resident_id):
+    """How many discounted purchases this resident made this month.
+
+    One purchase can hold several medicines, which are saved a moment apart, so purchases are
+    counted by the minute they were made.
+    """
+    rows = query("SELECT DISTINCT substr(created_at, 1, 16) AS visit FROM transactions "
+                 "WHERE resident_id = ? AND subsidy_amount > 0 AND created_at LIKE ?",
+                 (resident_id, now()[:7] + "%"))
+    return len(rows)
+
+
 # ---------- prescriptions (Check-up writes them, Pharmacy dispenses them) ----------
 _RX_SQL = """
     SELECT p.*, res.scanned_id, res.full_name AS resident_name, res.category, res.address,

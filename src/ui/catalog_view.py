@@ -1,3 +1,4 @@
+from datetime import datetime
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -7,7 +8,7 @@ from src.dsa.stack import Stack
 from src.ui import theme as T
 from src.ui.inventory_view import load_medicine_photo
 from src.ui.scan_dialog import open_scanner
-from src.utils import auth, clock, database as db, subsidy
+from src.utils import auth, database as db, subsidy
 from src.utils.fefo import allocate_fefo
 from src.utils.scanner import bind_scanner
 
@@ -73,8 +74,9 @@ def cart_items():
 ID_HINT = "Scan the resident ID card, or type the ID and press Enter."
 
 
+CATEGORIES = getattr(subsidy, "CATEGORIES", ["Regular", "Senior Citizen", "PWD", "Low-income"])
 # Only residents who get a discount are registered. A regular customer needs no ID (Regular price).
-DISCOUNT_CATEGORIES = [c for c in subsidy.CATEGORIES if subsidy.subsidy_rate(c) > 0]
+DISCOUNT_CATEGORIES = [c for c in CATEGORIES if subsidy.subsidy_rate(c) > 0]
 
 
 class RegisterDialog(tk.Toplevel):
@@ -153,7 +155,7 @@ class CheckoutDialog(tk.Toplevel):
                 color=T.MUTED).pack(anchor="w", pady=(2, 8))
 
         frame, self.tree = T.table(box, [("name", "Medicine", 170), ("qty", "Qty", 44),
-                                         ("price", "Price", 84), ("goes", "Status", 110)],
+                                         ("price", "Price", 84), ("goes", "Goes to", 96)],
                                    height=min(max(len(self.lines), 2), 6))
         frame.pack(fill="x")
 
@@ -172,7 +174,7 @@ class CheckoutDialog(tk.Toplevel):
         # only shown when "With discount" is chosen: same resident box as the Check-up screen
         self.id_box = T.card(box)
         T.label(self.id_box, "Resident", 11, True, bg=T.CARD).pack(anchor="w", padx=16, pady=(12, 2))
-        T.label(self.id_box, "Scan the ID card, type the ID and press Enter, or choose by name.", 9,
+        T.label(self.id_box, "Scan the ID card, or type the ID and press Enter.", 9,
                 color=T.MUTED, bg=T.CARD, wraplength=400, justify="left").pack(anchor="w", padx=16)
         row = tk.Frame(self.id_box, bg=T.CARD)
         row.pack(fill="x", padx=16, pady=(10, 6))
@@ -184,9 +186,6 @@ class CheckoutDialog(tk.Toplevel):
         T.button(row, "Camera", lambda: open_scanner(self, self.find_resident), "ghost").pack(
             side="left", padx=(6, 0))
         T.button(row, "Clear", self.clear_resident, "ghost").pack(side="left", padx=(6, 0))
-        cbox, self.res_combo = T.labeled_combo(self.id_box, "Or choose by name", 30)
-        cbox.pack(fill="x", padx=16)
-        self.res_combo.bind("<<ComboboxSelected>>", self.on_pick)
         self.res_label = T.label(self.id_box, ID_HINT, 10, color=T.MUTED, bg=T.CARD, wraplength=400,
                                  justify="left")
         self.res_label.pack(anchor="w", padx=16, pady=(8, 4))
@@ -197,7 +196,6 @@ class CheckoutDialog(tk.Toplevel):
             T.label(self.id_box, "No ID yet? Ask the Admin to register the resident, or choose Regular price.",
                     9, color=T.MUTED, bg=T.CARD, wraplength=400, justify="left").pack(
                 anchor="w", padx=16, pady=(0, 12))
-        self.load_names()
 
         self.total_label = T.label(box, "", 12, True, wraplength=400, justify="left")
         self.total_label.pack(anchor="w", pady=(14, 0))
@@ -229,7 +227,6 @@ class CheckoutDialog(tk.Toplevel):
             self.id_box.pack_forget()
             self.resident = None
             self.id_entry.delete(0, "end")
-            self.res_combo.set("")
             self.res_label.config(text=ID_HINT, fg=T.MUTED)
         self.update_prices()
 
@@ -237,7 +234,6 @@ class CheckoutDialog(tk.Toplevel):
         """Forget the chosen resident, so another one can be found."""
         self.resident = None
         self.id_entry.delete(0, "end")
-        self.res_combo.set("")
         self.res_label.config(text=ID_HINT, fg=T.MUTED)
         self.msg_label.config(text="")
         self.update_prices()
@@ -259,25 +255,26 @@ class CheckoutDialog(tk.Toplevel):
             self.res_label.config(text=f"No resident with ID '{code}'.", fg=T.RED)
         else:
             rate = subsidy.subsidy_rate(resident["category"]) * 100
-            self.res_label.config(
-                text=f"{resident['full_name']}  \u2022  {resident['category']}"
-                     + (f"  \u2022  {rate:.0f}% discount" if rate else "  \u2022  no discount for this category"),
-                fg=T.GREEN if rate else T.YELLOW)
+            who = f"{resident['full_name']}  \u2022  {resident['category']}"
+            if not rate:
+                self.res_label.config(text=who + "  \u2022  no discount for this category", fg=T.YELLOW)
+            elif self.limit_hit():
+                self.res_label.config(
+                    text=who + f"  \u2022  discount limit reached ({db.DISCOUNT_LIMIT} of {db.DISCOUNT_LIMIT} "
+                               "this month). Regular price only.", fg=T.RED)
+            else:
+                used = db.discount_uses(resident["id"])
+                self.res_label.config(
+                    text=who + f"  \u2022  {rate:.0f}% discount  \u2022  {used} of {db.DISCOUNT_LIMIT} used this month",
+                    fg=T.GREEN)
         self.msg_label.config(text="")
         self.update_prices()
 
-    def load_names(self):
-        """Fill the 'choose by name' list (the walk-in record is not a real resident)."""
-        self.by_label = {f"{r['scanned_id']} - {r['full_name']}": r for r in db.get_residents()
-                         if r["full_name"] != WALK_IN}
-        self.res_combo["values"] = list(self.by_label)
-
-    def on_pick(self, event=None):
-        resident = self.by_label.get(self.res_combo.get())
-        if resident:
-            self.id_entry.delete(0, "end")
-            self.id_entry.insert(0, resident["scanned_id"])
-            self.find_resident(resident["scanned_id"])
+    def limit_hit(self):
+        """True when the found resident has already used the monthly discounts."""
+        r = self.resident
+        return (r is not None and subsidy.subsidy_rate(r["category"]) > 0
+                and db.discount_uses(r["id"]) >= db.DISCOUNT_LIMIT)
 
     def register_new(self):
         RegisterDialog(self, self.after_register)
@@ -286,31 +283,33 @@ class CheckoutDialog(tk.Toplevel):
         """A resident was just registered: reload the hash table and use that resident for the discount."""
         self.residents.clear()
         self.residents.load(db.get_residents(), "scanned_id")
-        self.load_names()
         self.id_entry.delete(0, "end")
         self.id_entry.insert(0, code)
         self.find_resident(code)
 
     def update_prices(self):
-        discounted = self.mode == "discount" and self.resident is not None
+        discounted = self.mode == "discount" and self.resident is not None and not self.limit_hit()
         category = self.resident["category"] if discounted else "Regular"
-        rows, total, saved, short_count = [], 0.0, 0.0, 0
+        rows, total, saved, pending = [], 0.0, 0.0, 0
         for i, (m, qty) in enumerate(self.lines):
             calc = subsidy.calculate(m["unit_price"], qty, category)
             total += calc["total"]
             saved += calc["subsidy"]
             short = free_stock(m["sku"]) < qty
-            short_count += short
+            pending += short
             rows.append((i, (m["name"], qty, f"{calc['total']:,.2f}", "Not enough stock" if short else "Ready"),
                          "bad" if short else None))
         T.fill(self.tree, rows)
         self.total_label.config(text=f"Total: PHP {total:,.2f}"
                                      + (f"   (you save PHP {saved:,.2f})" if saved else ""))
-        if short_count:
-            self.note_label.config(text=f"{short_count} medicine(s) have not enough stock. Go back and lower "
+        if pending:
+            self.note_label.config(text=f"{pending} medicine(s) have not enough stock. Go back and lower "
                                         "the quantity.", fg=T.RED)
         elif self.mode == "discount" and self.resident is None:
             self.note_label.config(text="Scan the ID to see the discounted prices.", fg=T.MUTED)
+        elif self.mode == "discount" and self.limit_hit():
+            self.note_label.config(text="This resident has used all discounts this month. Prices shown are "
+                                        "the regular price.", fg=T.RED)
         elif self.mode == "regular":
             self.note_label.config(text="Regular price, no discount.", fg=T.MUTED)
         else:
@@ -320,6 +319,10 @@ class CheckoutDialog(tk.Toplevel):
         if self.mode == "discount" and self.resident is None:
             self.msg_label.config(text="Scan or type a valid resident ID for the discount, "
                                        "or choose Regular price.")
+            return
+        if self.mode == "discount" and self.limit_hit():
+            self.msg_label.config(text=f"This resident already used {db.DISCOUNT_LIMIT} discounted purchases "
+                                       "this month. Choose Regular price.")
             return
         parent = self.master
         resident = self.resident if self.mode == "discount" else None
@@ -338,6 +341,11 @@ def submit_order(parent, lines_in, resident, on_done):
     buyer = resident if resident is not None else walk_in_resident()
     category = buyer["category"] if resident is not None else "Regular"
 
+    if (resident is not None and subsidy.subsidy_rate(resident["category"]) > 0
+            and db.discount_uses(resident["id"]) >= db.DISCOUNT_LIMIT):          # checked again right now
+        messagebox.showerror("Discount limit", f"{resident['full_name']} already used "
+                             f"{db.DISCOUNT_LIMIT} discounted purchases this month.", parent=parent)
+        return
     plans = []
     for m, qty in lines_in:
         allocations, shortfall = allocate_fefo(m["sku"], qty)        # checked again right now
@@ -373,7 +381,7 @@ def receipt_text(r):
     """The receipt as plain text (shown on screen and saved to a file)."""
     w = 44
     out = ["BARANGAY MEDICINE SYSTEM".center(w), "ORDER RECEIPT".center(w),
-           clock.now().strftime("%Y-%m-%d  %H:%M").center(w), "-" * w,
+           datetime.now().strftime("%Y-%m-%d  %H:%M").center(w), "-" * w,
            f"Customer : {r['buyer']}", "Price     : " + ("Regular price" if r["category"] == "Regular" else f"{r['category']} discount")]
     if r["staff"]:
         out.append(f"Served by : {r['staff']}")
@@ -571,6 +579,17 @@ class CatalogView(tk.Frame):
     def selected_sku(self):
         sel = self.cart_tree.selection()
         return sel[0] if sel else None
+
+    def change_selected(self, delta):
+        sku = self.selected_sku()
+        if sku is None:
+            self.cart_msg.config(text="Click a medicine in the cart first.")
+            return
+        self.remember()
+        self.cart[sku] = self.cart.get(sku, 0) + delta
+        if self.cart[sku] <= 0:
+            del self.cart[sku]
+        self.render_cart(keep=sku)
 
     def remove_selected(self):
         sku = self.selected_sku()

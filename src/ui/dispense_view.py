@@ -139,13 +139,22 @@ class DispenseView(tk.Frame):
             self.id_var.set(False)
             self.id_status.config(text=f"No resident with ID '{code}'.", fg=T.RED)
         else:
-            self.buyer = resident
-            self.id_var.set(True)
             rate = subsidy.subsidy_rate(resident["category"]) * 100
-            self.id_status.config(
-                text=f"{resident['full_name']}  \u2022  {resident['category']}"
-                     + (f"  \u2022  {rate:.0f}% discount" if rate else "  \u2022  no discount for this category"),
-                fg=T.GREEN if rate else T.YELLOW)
+            used = db.discount_uses(resident["id"]) if rate else 0
+            if rate and used >= db.DISCOUNT_LIMIT:
+                self.buyer = None
+                self.id_var.set(False)
+                self.id_status.config(
+                    text=f"{resident['full_name']}: discount limit reached ({used} of {db.DISCOUNT_LIMIT} "
+                         "this month). Choose Regular price.", fg=T.RED)
+            else:
+                self.buyer = resident
+                self.id_var.set(True)
+                self.id_status.config(
+                    text=f"{resident['full_name']}  \u2022  {resident['category']}"
+                         + (f"  \u2022  {rate:.0f}% discount  \u2022  {used} of {db.DISCOUNT_LIMIT} used this month"
+                            if rate else "  \u2022  no discount for this category"),
+                    fg=T.GREEN if rate else T.YELLOW)
         self.refresh_prices()
 
     def clear_id(self):
@@ -272,6 +281,11 @@ class DispenseView(tk.Frame):
                                    "Scan the resident's ID card first, or choose Regular price.")
             return
         # The slip has no resident. Whoever pays is recorded here: the scanned resident, or the walk-in.
+        if self.buyer and subsidy.subsidy_rate(self.buyer["category"]) > 0 \
+                and db.discount_uses(self.buyer["id"]) >= db.DISCOUNT_LIMIT:    # checked again right now
+            messagebox.showerror("Discount limit", f"{self.buyer['full_name']} already used "
+                                 f"{db.DISCOUNT_LIMIT} discounted purchases this month.")
+            return
         rx = dict(self.rx)
         if self.buyer:
             rx.update(resident_id=self.buyer["id"], resident_name=self.buyer["full_name"],
