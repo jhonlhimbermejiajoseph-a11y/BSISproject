@@ -5,7 +5,7 @@ from src.ui import theme as T
 from src.utils import auth
 
 # Put your photo in the assets folder with one of these names.
-BG_FILES = ("login_bg.png", "login_bg.jpg", "login_bg.jpeg")
+BG_FILES = ("Barangay Pharmacy Kiosk Health Center.pngBarangay Pharmacy Kiosk Health Center.png", "Barangay Pharmacy Kiosk Health Center.png", "Barangay Pharmacy Kiosk Health Center.png")
 
 
 def _find_background():
