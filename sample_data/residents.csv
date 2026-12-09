@@ -1,0 +1,5 @@
+id,scanned_id,full_name,category,address,active
+5,BRGY-0001,jeff,PWD,clauan,1
+6,BRGY-0006,Walk-in customer,Regular,No resident ID (walk-in),1
+7,BRGY-0007,idanan,Low-income,site 3,1
+8,BRGY-0008,manurac,PWD,bay-1,1

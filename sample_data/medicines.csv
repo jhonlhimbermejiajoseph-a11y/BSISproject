@@ -1,0 +1,21 @@
+sku,name,unit_price,low_stock_level,active
+MED-001,Paracetamol,5.0,20,1
+MED-002,Ibuprofen,8.5,20,1
+MED-003,Cetirizine,10.0,20,1
+MED-004,Azithromycin,45.0,20,1
+MED-005,Amoxicillin,12.0,20,1
+MED-006,Metformin,6.5,20,1
+MED-007,Metformin,6.5,20,1
+MED-008,Amlodipine,8.0,20,1
+MED-009,Atorvastatin,15.0,20,1
+MED-010,ORS (Oral Rehydration Solution),18.0,20,1
+MED-011,Ondansetron,35.0,20,1
+MED-012,Cheston Cold,12.0,20,1
+MED-013,Montelukast + Levocetirizine,22.0,20,1
+MED-014,Soframycin,145.0,20,1
+MED-015,B-Complex,7.5,20,1
+MED-016,Iron + Folic Acid,6.0,20,1
+MED-017,Calcium + Vitamin D3,11.0,20,1
+MED-018,Multivitamins,9.5,20,1
+MED-019,Dolo 650 (Paracetamol),7.0,20,1
+MED-020,Betadine,95.0,20,1
