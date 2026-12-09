@@ -4,6 +4,7 @@ All screens go through this file, so no SQL lives in the UI code.
 The database file (barangay_medicine.db) is created automatically on first run.
 """
 import os
+import shutil
 import sqlite3
 import uuid
 from datetime import timedelta
@@ -144,7 +145,13 @@ def expiry_status(expiry_date):
 
 
 # ---------- setup ----------
+DEMO_DB = os.path.join(ROOT, "sample_data", "demo_database.db")
+
+
 def init_db():
+    # First run on a new computer: no database yet, so start from the demo database if the project has one.
+    if not os.path.exists(DB_PATH) and os.path.exists(DEMO_DB):
+        shutil.copyfile(DEMO_DB, DB_PATH)
     conn = connect()
     try:
         conn.executescript(SCHEMA)
