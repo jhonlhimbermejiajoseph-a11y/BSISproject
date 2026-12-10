@@ -4,7 +4,7 @@ CATEGORIES = ["Regular", "Senior Citizen", "PWD", "Low-income"]
 
 # Share of the medicine cost that the barangay covers (0.50 = 50%).
 SUBSIDY_RATES = {
-    "Regular": 0.00,
+    "Regular": 0.00,  #  not exist that regular
     "Senior Citizen": 0.50,
     "PWD": 0.50,
     "Low-income": 0.80,
